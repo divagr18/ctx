@@ -321,7 +321,7 @@ impl VaultStore {
     }
 
     pub fn is_locked(&self) -> bool {
-        self.keyring.read().map(|g| g.is_none()).unwrap_or(true)
+        self.keyring.read().map_or(true, |g| g.is_none())
     }
 
     /// Unlocks a locked vault by unwrapping persisted key envelopes with `protector`.
@@ -2295,7 +2295,7 @@ impl VaultStore {
         Ok(())
     }
 
-    /// Persists a new grant (`INSERT` only — never silently resurrects a revoked `grant_id`).
+    /// Persists a new grant (`INSERT` only â€” never silently resurrects a revoked `grant_id`).
     pub fn save_grant(&self, row: &StoredGrantRow) -> Result<(), ProtocolError> {
         let kr = self.current_keyring()?;
         let aad = grant_aad(
@@ -3131,7 +3131,7 @@ fn index_manifest_metadata_in_tx(
     for node in &manifest.nodes {
         let (kind, obj_id, size) = match &node.payload {
             PayloadDescriptor::Inline { base64 } => {
-                let sz = STANDARD.decode(base64).map(|b| b.len() as i64).unwrap_or(0);
+                let sz = STANDARD.decode(base64).map_or(0, |b| b.len() as i64);
                 ("inline", None, Some(sz))
             }
             PayloadDescriptor::ObjectRef {

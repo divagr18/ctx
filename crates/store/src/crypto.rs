@@ -405,13 +405,13 @@ impl KeyProtector for DpapiKeyProtector {
         // SAFETY: All pointers reference valid buffers for the duration of the FFI call.
         let ok = unsafe {
             CryptProtectData(
-                &in_blob,
+                &raw const in_blob,
                 ptr::null(),
-                &entropy_blob,
+                &raw const entropy_blob,
                 ptr::null_mut(),
                 ptr::null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out_blob,
+                &raw mut out_blob,
             )
         };
         if ok == 0 || out_blob.pbData.is_null() {
@@ -458,13 +458,13 @@ impl KeyProtector for DpapiKeyProtector {
         // SAFETY: All pointers reference valid buffers for the duration of the FFI call.
         let ok = unsafe {
             CryptUnprotectData(
-                &in_blob,
+                &raw const in_blob,
                 ptr::null_mut(),
-                &entropy_blob,
+                &raw const entropy_blob,
                 ptr::null_mut(),
                 ptr::null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out_blob,
+                &raw mut out_blob,
             )
         };
         if ok == 0 || out_blob.pbData.is_null() {
