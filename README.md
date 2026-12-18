@@ -109,25 +109,39 @@ ctx copy --raw              # copy unredacted content
 ctx link                    # copy only ctx://cedar.glass.orbit
 ```
 
-Send a context to another machine using an independent, one-time 3-word share code:
+Share a frozen snapshot across networks using a temporary **four-word** PAKE invitation (no account
+or shared drive required; both peers stay online until saved):
 
 ```powershell
-# On sender
-ctx share
-#   Ready to share
-#   amber.velvet.north
-#   Expires in 10 minutes
+# Configure a self-hosted or preview relay (one-time)
+ctx config set rendezvous-url wss://share.yourdomain.example
+ctx config check
 
-# On recipient
-ctx receive amber.velvet.north
-#   Receiving 3 items from Keshav-PC
-#   ✓ Context saved as quiet.river.stone
+# On sender (use --preview to inspect item count & size locally first)
+ctx share --internet
+#   Sharing cedar.glass.orbit
+#   3 items · 232 KB · original content (may contain secrets)
+#   Code   amber.velvet.north.river
+#   Waiting up to 10m · Ctrl+C cancels
+#   ✓ Saved by recipient
+
+# On recipient (omit code for a hidden prompt, or pass --code-stdin)
+ctx receive amber.velvet.north.river
+#   3 items · 232 KB
+#   Save as a new context? [Y/n]
+#   ✓ Saved as quiet.river.stone
+#   ✓ Active in this project
 ```
+
+Trusted-folder sharing (`ctx share --folder <path>`, or `CTX_SHARE_DIR`) with legacy three-word
+codes remains supported offline with zero network traffic. See
+[sharing guide](docs/guide.md#3-sharing-between-two-vaults-or-machines) and
+[privacy & operations](docs/sharing/PRIVACY_AND_OPERATIONS.md).
 
 ### 4. Discover: just type `ctx`
 
 Running `ctx` with no arguments opens an interactive terminal picker with live search, `Enter` to
-open, `C` to copy, `L` to copy the `ctx://` link, `A` to quick-add a note, and `?` for help.
+open, `/` to search for a word beginning with a shortcut key, `C` to copy, `L` to copy the `ctx://` link, `A` to quick-add a note, and `?` for help.
 
 <p align="center">
   <img alt="Terminal: ctx capture, recall, add, copy, and share" src="docs/assets/demo-terminal.png" width="100%">
@@ -149,8 +163,9 @@ open, `C` to copy, `L` to copy the `ctx://` link, `A` to quick-add a note, and `
 | `ctx use <name>` | Switch active context for this project |
 | `ctx copy` | Copy privacy-filtered content to clipboard |
 | `ctx link` | Copy `ctx://<name>` reference to clipboard |
-| `ctx share` | Create a temporary 3-word share code |
-| `ctx receive <code>` | Receive a shared context |
+| `ctx share` / `ctx share --internet` | Share frozen snapshot (trusted folder or 4-word internet PAKE) |
+| `ctx receive [code]` | Receive snapshot (hidden prompt, 4-word internet, or 3-word folder) |
+| `ctx config set / show / check` | Configure share mode, self-hosted relay, and connectivity check |
 | `ctx find "query"` | Search across contexts |
 | `ctx undo` | Undo the last change |
 | `ctx rm <name>` | Move context to trash (`--permanent` to erase) |
@@ -253,7 +268,7 @@ Measured locally on Windows 11 (x64 NVMe SSD, `rustc 1.87.0`, `node v24.11.1`):
 
 | Suite | Result |
 |---|---|
-| Rust workspace (`cargo clippy --all-targets -D warnings`, `cargo test --workspace`) | **39/39** integration & audit regression tests passing, **0 warnings** |
+| Rust workspace (`cargo clippy --all-targets -D warnings`, `cargo test --workspace`) | **48/48** integration & audit regression tests passing, **0 warnings** |
 | TypeScript & Node suites (`sdk/ts`, `browser-ext`, `mobile-companion`, `export-reader`) | **9/9** tests passing |
 | Cross-language conformance (`tests/conformance/run-conformance.mjs`) | **52/52** `Rust <-> TypeScript <-> Rust` checks passing |
 | Storage baseline spike (`tests/spikes/spike_storage_baseline.mjs`, 10,000 capsules) | **< 2 ms** indexed lookups |
@@ -278,6 +293,7 @@ npm run sbom
 - [Security checklist](docs/security.md): threat invariants mapped to code and tests, plus download verification
 - [Protocol specs](spec/): `URI.md`, `ENVELOPE.md`, `OPERATIONS.md`, `THREAT_MODEL.md`, and JSON Schema
 - [Architecture decisions](spec/decisions/): ADRs 001 to 008
+- [Sharing privacy & operations](docs/sharing/PRIVACY_AND_OPERATIONS.md): threat boundary, canary audit, self-hosting (`deploy/sharing/`), and incident runbook
 - [Operating runbooks](docs/RUNBOOKS.md): recovery, key rotation, enterprise policy, and incident playbooks
 - [Launch kit](docs/assets/launch/): social launch cards, platform banners, and contact sheet (`docs/assets/launch-options.png`)
 - [Changelog](CHANGELOG.md)
@@ -303,6 +319,8 @@ Issues and pull requests are welcome. Before opening a PR, please run `cargo fmt
 | `crates/native-host` | Chromium Native Messaging 4-byte framed bridge with gesture & incognito guards |
 | `crates/vfs` | Virtual folder projection, filename sanitization, reversible editable Markdown, desktop capture guard |
 | `crates/replication` | 3-way merge, convergent replica log, SAS + AEAD LAN sync, scoped snapshots & live sharing |
+| `crates/transfer` | Four-word SPAKE2 PAKE pairing, bounded 4,096-slot `ctx-share-server`, relay/direct encrypted transit, legacy folder adapter |
+| `deploy/sharing` | Reproducible Dockerfile and Compose stack for self-hosting `ctx-share-server` |
 | `relay/` | Zero-plaintext self-hosted E2EE rendezvous mailbox service |
 | `apps/windows-tray` | Windows tray controller, eager clipboard output, and inspect-only deep link handler |
 | `apps/browser-ext` | MV3 Chrome/Firefox/Safari extension manifests, popup UI, and `(tabId, frameId)` Web Bridge |

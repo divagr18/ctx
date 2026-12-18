@@ -875,3 +875,348 @@ fn everyday_share_receive_directory_capture_and_ambiguity_guards() {
     assert!(url_text.contains("github.com/divagr18/ctx/issues/42"));
     assert!(!url_text.contains("secret123"));
 }
+
+#[test]
+fn smart_add_routes_pipes_and_rejects_mistyped_targets() {
+    let tmp = tempdir().unwrap();
+    let work = tmp.path();
+    let vault = work.join("vault");
+    let run = |args: &[&str], input: Option<&[u8]>| run_ctx_env(&vault, work, &[], args, input);
+    let target = "cedar.glass.orbit";
+    assert!(run(&["text", "-a", target, "initial"], None)
+        .status
+        .success());
+    let active = run(&["other context", "--json"], None);
+    let active: Value = serde_json::from_slice(&active.stdout).unwrap();
+    let active = active["alias"].as_str().unwrap();
+    assert!(run(&["add", target], Some(b"piped diff")).status.success());
+    assert!(run(&["add", target, "a note"], Some(b"another diff"))
+        .status
+        .success());
+    for args in [
+        vec!["add", "missing.glass.orbit", "wrong destination"],
+        vec!["add", target],
+        vec!["add", target, "ignored", "--stdin"],
+    ] {
+        assert!(!run(&args, None).status.success());
+    }
+    let result = run(&[target], None);
+    let output = String::from_utf8_lossy(&result.stdout);
+    for expected in ["initial", "piped diff", "a note", "another diff", "4 items"] {
+        assert!(output.contains(expected), "{output}");
+    }
+    let result = run(&[active], None);
+    assert!(String::from_utf8_lossy(&result.stdout).contains("1 item"));
+}
+
+#[test]
+fn pinned_link_and_share_keep_the_selected_snapshot() {
+    let tmp = tempdir().unwrap();
+    let work = tmp.path();
+    let vault = work.join("sender");
+    let receiver = work.join("receiver");
+    let clip = work.join("clipboard");
+    let shared = work.join("shared");
+    let env = [
+        ("CTX_SHARE_DIR", shared.to_str().unwrap()),
+        ("CTX_CLIPBOARD_FILE", clip.to_str().unwrap()),
+    ];
+    let run = |args: &[&str]| run_ctx_env(&vault, work, &env, args, None);
+    let old: Value = serde_json::from_slice(&run(&["public note", "--json"]).stdout).unwrap();
+    let uri = format!(
+        "{}?rev={}",
+        old["uri"].as_str().unwrap(),
+        old["headRevision"].as_str().unwrap()
+    );
+    assert!(run(&["add", "private update"]).status.success());
+    let node_uri = format!("ctx://local/id/{}/nodes/note", old["id"].as_str().unwrap());
+    assert!(!run(&["share", &node_uri]).status.success());
+    assert!(!run(&["copy", &node_uri]).status.success());
+    assert!(!clip.exists());
+    assert!(!run(&["rm", &uri]).status.success());
+    assert!(!run(&["add", &uri, "unexpected write"]).status.success());
+    assert!(run(&["link", &uri]).status.success());
+    assert!(fs::read_to_string(&clip)
+        .unwrap()
+        .contains(old["headRevision"].as_str().unwrap()));
+    let output = run(&["share", &uri, "--json"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["itemCount"], 1);
+    let code = report["shareCode"].as_str().unwrap();
+    let path = Path::new(report["envelopePath"].as_str().unwrap());
+    assert!(!path.to_string_lossy().contains(code));
+    let original = fs::read(path).unwrap();
+    let mut changed: Value = serde_json::from_slice(&original).unwrap();
+    changed["expiresAt"] = Value::from("2099-12-17T00:00:00Z");
+    fs::write(path, serde_json::to_vec(&changed).unwrap()).unwrap();
+    let receive = || run_ctx_env(&receiver, work, &env, &["receive", code, "--json"], None);
+    assert!(!receive().status.success());
+    fs::write(path, original).unwrap();
+    let imported: Value = serde_json::from_slice(&receive().stdout).unwrap();
+    let recall = run_ctx_env(
+        &receiver,
+        work,
+        &env,
+        &[imported["alias"].as_str().unwrap()],
+        None,
+    );
+    let text = String::from_utf8_lossy(&recall.stdout);
+    assert!(
+        text.contains("public note") && !text.contains("private update"),
+        "{text}"
+    );
+}
+
+#[test]
+fn directory_capture_skips_linked_trees_and_share_envelopes() {
+    let tmp = tempdir().unwrap();
+    let work = tmp.path().join("work");
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&work).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("private.txt"), "excluded").unwrap();
+    fs::write(work.join("note.txt"), "included").unwrap();
+    fs::write(work.join("secret.ctxshare"), "excluded").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, work.join("link")).unwrap();
+    #[cfg(windows)]
+    {
+        // Creating symbolic links may require Developer Mode.
+        let _ = std::os::windows::fs::symlink_dir(&outside, work.join("link"));
+    }
+    let out = run_ctx_env(
+        &tmp.path().join("vault"),
+        &work,
+        &[],
+        &[".", "--json"],
+        None,
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["itemCount"], 1);
+}
+
+#[test]
+fn two_independent_cli_processes_internet_share_receive_preview_and_config_check() {
+    use std::io::{BufRead, BufReader};
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()
+        .unwrap();
+
+    let server = rt
+        .block_on(ctx_transfer::server::start_share_server(
+            "127.0.0.1:0",
+            ctx_transfer::server::ShareServerConfig::default(),
+        ))
+        .expect("start share server");
+    let ws_url = server.ws_url();
+
+    let tmp = tempdir().unwrap();
+    let vault_a = tmp.path().join("vault-a");
+    let vault_b = tmp.path().join("vault-b");
+    let dir_a = tmp.path().join("home-a");
+    let dir_b = tmp.path().join("home-b");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+
+    let bin_bytes: Vec<u8> = (0..10_000u32).map(|i| ((i * 19 + 3) % 251) as u8).collect();
+    let bin_path = dir_a.join("opaque.bin");
+    fs::write(&bin_path, &bin_bytes).unwrap();
+
+    // 1. Configure self-hosted relay profile and run connectivity check (zero slots allocated).
+    let cfg_set = run_ctx_env(
+        &vault_a,
+        &dir_a,
+        &[],
+        &["config", "set", "rendezvous-url", &ws_url],
+        None,
+    );
+    assert!(
+        cfg_set.status.success(),
+        "config set failed: {}",
+        String::from_utf8_lossy(&cfg_set.stderr)
+    );
+    let cfg_check = run_ctx_env(&vault_a, &dir_a, &[], &["config", "check", "--json"], None);
+    assert!(
+        cfg_check.status.success(),
+        "config check failed: {}",
+        String::from_utf8_lossy(&cfg_check.stderr)
+    );
+    let check_json: Value = serde_json::from_slice(&cfg_check.stdout).unwrap();
+    assert_eq!(check_json["reachable"], true);
+    assert_eq!(server.stats().allocations, 0);
+
+    // 2. Capture context on machine A (note + opaque binary) and test --preview (zero network calls).
+    let cap_out = run_ctx_env(
+        &vault_a,
+        &dir_a,
+        &[],
+        &["Frozen incident snapshot", bin_path.to_str().unwrap()],
+        None,
+    );
+    assert!(cap_out.status.success());
+
+    let preview = run_ctx_env(
+        &vault_a,
+        &dir_a,
+        &[],
+        &["share", "--preview", "--json"],
+        None,
+    );
+    assert!(preview.status.success());
+    let prev_json: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(prev_json["preview"], true);
+    assert_eq!(prev_json["itemCount"], 2);
+    assert_eq!(prev_json["originalContent"], true);
+    assert_eq!(server.stats().allocations, 0);
+
+    // 3. Conflicting flags (--internet --folder) and managed policy disable fail locally.
+    let conflict = run_ctx_env(
+        &vault_a,
+        &dir_a,
+        &[],
+        &["share", "--internet", "--folder", dir_a.to_str().unwrap()],
+        None,
+    );
+    assert_eq!(conflict.status.code(), Some(2));
+    let policy_off = run_ctx_env(
+        &vault_a,
+        &dir_a,
+        &[("CTX_DISABLE_INTERNET_SHARE", "1")],
+        &["share", "--internet"],
+        None,
+    );
+    assert_eq!(policy_off.status.code(), Some(3));
+    assert_eq!(server.stats().allocations, 0);
+
+    // 4. Spawn independent Sender OS process (`ctx share --internet --relay-only --json`).
+    let mut sender_child = Command::new(ctx_bin())
+        .current_dir(&dir_a)
+        .env("CTX_VAULT_DIR", &vault_a)
+        .env("CTX_VAULT_PASSPHRASE", "ux-test-pass")
+        .env("CTX_TEST_FAST_KDF", "1")
+        .args(["share", "--internet", "--relay-only", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn sender ctx");
+
+    let mut reader = BufReader::new(sender_child.stdout.take().expect("sender stdout"));
+    let mut share_code = String::new();
+    let mut sender_events = Vec::new();
+    let mut line = String::new();
+    while reader.read_line(&mut line).unwrap() > 0 {
+        if let Ok(val) = serde_json::from_str::<Value>(&line) {
+            sender_events.push(val.clone());
+            if val["event"] == "code_ready" {
+                share_code = val["code"].as_str().unwrap().to_string();
+                break;
+            }
+        }
+        line.clear();
+    }
+    assert_eq!(share_code.split('.').count(), 4, "expected 4-word code");
+
+    // 5. Mutate Vault A WHILE Sender is still waiting; receiver MUST get only the frozen revision!
+    let edit_a = run_ctx_env(
+        &vault_a,
+        &dir_a,
+        &[],
+        &["add", "PRIVATE_EDIT_AFTER_SHARE"],
+        None,
+    );
+    assert!(edit_a.status.success());
+
+    // 6. Run independent Receiver OS process with separate vault, separate passphrase, code via --code-stdin!
+    let mut recv_cmd = Command::new(ctx_bin());
+    recv_cmd
+        .current_dir(&dir_b)
+        .env("CTX_VAULT_DIR", &vault_b)
+        .env("CTX_VAULT_PASSPHRASE", "receiver-distinct-pass")
+        .env("CTX_TEST_FAST_KDF", "1")
+        .args([
+            "receive",
+            "--code-stdin",
+            "--accept",
+            "--relay",
+            &ws_url,
+            "--relay-only",
+            "--json",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut recv_child = recv_cmd.spawn().expect("spawn receiver ctx");
+    recv_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(format!("{share_code}\n").as_bytes())
+        .unwrap();
+    let recv_out = recv_child.wait_with_output().expect("wait receiver");
+    assert!(
+        recv_out.status.success(),
+        "receiver failed: {}",
+        String::from_utf8_lossy(&recv_out.stderr)
+    );
+
+    // Drain remaining sender NDJSON events and confirm clean exit + delivered receipt.
+    line.clear();
+    while reader.read_line(&mut line).unwrap() > 0 {
+        if let Ok(val) = serde_json::from_str::<Value>(&line) {
+            sender_events.push(val);
+        }
+        line.clear();
+    }
+    let sender_status = sender_child.wait().expect("wait sender");
+    assert!(sender_status.success(), "sender failed");
+    assert!(
+        sender_events.iter().any(|e| e["event"] == "delivered"),
+        "expected delivered event from sender: {sender_events:?}"
+    );
+
+    let recv_stdout = String::from_utf8_lossy(&recv_out.stdout);
+    let saved_event = recv_stdout
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["event"] == "saved")
+        .expect("saved event on receiver");
+    let recv_alias = saved_event["alias"].as_str().unwrap();
+    assert_eq!(saved_event["item_count"], 2);
+
+    // 7. Verify Vault B has exact opaque binary bit-for-bit and ZERO private post-share edits!
+    let mut read_b = Command::new(ctx_bin());
+    let read_out = read_b
+        .current_dir(&dir_b)
+        .env("CTX_VAULT_DIR", &vault_b)
+        .env("CTX_VAULT_PASSPHRASE", "receiver-distinct-pass")
+        .env("CTX_TEST_FAST_KDF", "1")
+        .args(["read", recv_alias, "opaque.bin"])
+        .output()
+        .unwrap();
+    assert!(read_out.status.success());
+    assert_eq!(sha256_hex(&read_out.stdout), sha256_hex(&bin_bytes));
+
+    let mut insp_b = Command::new(ctx_bin());
+    let insp_out = insp_b
+        .current_dir(&dir_b)
+        .env("CTX_VAULT_DIR", &vault_b)
+        .env("CTX_VAULT_PASSPHRASE", "receiver-distinct-pass")
+        .env("CTX_TEST_FAST_KDF", "1")
+        .args(["inspect", recv_alias])
+        .output()
+        .unwrap();
+    let insp_text = String::from_utf8_lossy(&insp_out.stdout);
+    assert!(insp_text.contains("Frozen incident snapshot"));
+    assert!(!insp_text.contains("PRIVATE_EDIT_AFTER_SHARE"));
+
+    server.shutdown();
+}

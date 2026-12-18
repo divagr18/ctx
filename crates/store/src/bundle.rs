@@ -34,6 +34,46 @@ pub const MAX_BUNDLE_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
 /// Maximum compression expansion ratio for entries > 64 KiB (anti-zip-bomb guard).
 pub const MAX_EXPANSION_RATIO: u64 = 100;
 
+/// Default maximum packed byte size for live internet snapshot sharing (16 MiB).
+pub const DEFAULT_SHARE_MAX_PACKED_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Options controlling scoped shareable `.ctxpack` snapshot export (Phase 2).
+#[derive(Debug, Clone)]
+pub struct ScopedExportOptions {
+    pub revision: Option<String>,
+    pub exclude_nodes: BTreeSet<String>,
+    pub strip_unreviewed_extensions: bool,
+    pub max_packed_bytes: u64,
+}
+
+impl Default for ScopedExportOptions {
+    fn default() -> Self {
+        Self {
+            revision: None,
+            exclude_nodes: BTreeSet::new(),
+            strip_unreviewed_extensions: true,
+            max_packed_bytes: DEFAULT_SHARE_MAX_PACKED_BYTES,
+        }
+    }
+}
+
+/// Summary returned after freezing, scrubbing, staging, and verifying a shareable snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopedExportReport {
+    pub capsule_id: String,
+    pub revision_id: String,
+    pub graph_identity: String,
+    pub bundle_sha256: String,
+    pub packed_bytes: u64,
+    pub node_count: usize,
+    pub edge_count: usize,
+    pub bundled_objects: usize,
+    pub excluded_nodes: usize,
+    pub stripped_extensions: usize,
+    pub external_ref_count: usize,
+}
+
 /// Options controlling `.ctxpack` export.
 #[derive(Debug, Clone, Default)]
 pub struct ExportOptions {
@@ -520,6 +560,269 @@ pub fn import_ctxpack(
             })
         }
     }
+}
+
+/// Freezes a single revision into a clean, scrubbed, verified `.ctxpack` ready for sharing.
+///
+/// Strips private history (`parents`), tombstones, detached sources, local actor names, and
+/// (by default) unreviewed extension fields. Preserves selected opaque payloads byte-for-byte
+/// and verifies the written archive before returning.
+pub fn export_scoped_ctxpack(
+    store: &VaultStore,
+    capsule_id: &str,
+    dest_path: impl AsRef<Path>,
+    options: &ScopedExportOptions,
+) -> Result<ScopedExportReport, ProtocolError> {
+    let dest = dest_path.as_ref();
+    let mut manifest =
+        store.inspect_capsule(capsule_id, options.revision.as_deref(), ReadActivity::User)?;
+    let source_revision = manifest.revision.clone();
+
+    let before_count = manifest.nodes.len();
+    if !options.exclude_nodes.is_empty() {
+        manifest
+            .nodes
+            .retain(|n| !options.exclude_nodes.contains(&n.id));
+    }
+    let excluded_nodes = before_count.saturating_sub(manifest.nodes.len());
+
+    let kept: HashSet<String> = manifest.nodes.iter().map(|n| n.id.clone()).collect();
+    manifest
+        .edges
+        .retain(|e| kept.contains(e.source.as_str()) && kept.contains(e.target.as_str()));
+
+    let mut stripped_extensions = 0usize;
+    let mut external_ref_count = 0usize;
+
+    // Collect authorized object payloads BEFORE scrubbing/replacing manifest IDs.
+    let mut bundled_objects: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for node in &mut manifest.nodes {
+        if let PayloadDescriptor::ObjectRef {
+            object_id,
+            digest,
+            size,
+        } = &node.payload
+        {
+            if !bundled_objects.contains_key(object_id) {
+                let bytes = store.read_payload(capsule_id, &source_revision, &node.id)?;
+                let actual_digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
+                if bytes.len() as u64 != *size || actual_digest != *digest {
+                    return Err(ProtocolError::new(
+                        ErrorCode::IntegrityMismatch,
+                        format!(
+                            "object '{object_id}' failed integrity check during snapshot export"
+                        ),
+                    ));
+                }
+                bundled_objects.insert(object_id.clone(), bytes);
+            }
+        } else if matches!(node.payload, PayloadDescriptor::External { .. }) {
+            external_ref_count += 1;
+        }
+
+        // Scrub local provenance and unreviewed metadata.
+        node.origin.authenticated = Some(false);
+        node.origin.imported_from = None;
+        node.origin.actor = "shared:snapshot".to_string();
+        node.origin.extra.clear();
+        node.extra.clear();
+        if options.strip_unreviewed_extensions {
+            if let Some(exts) = node.extensions.take() {
+                stripped_extensions = stripped_extensions.saturating_add(exts.len());
+            }
+        }
+    }
+
+    for edge in &mut manifest.edges {
+        edge.origin = None;
+        edge.extra.clear();
+        if options.strip_unreviewed_extensions {
+            if let Some(exts) = edge.extensions.take() {
+                stripped_extensions = stripped_extensions.saturating_add(exts.len());
+            }
+        }
+    }
+
+    // Fresh snapshot IDs; strip history, tombstones, detached sources, and private extensions.
+    manifest.id = Uuid::now_v7().hyphenated().to_string();
+    manifest.revision = Uuid::now_v7().hyphenated().to_string();
+    manifest.parents.clear();
+    manifest.tombstones = None;
+    manifest.detached_sources = None;
+    manifest.derived_representations = None;
+    manifest.extra.clear();
+    if options.strip_unreviewed_extensions {
+        if let Some(exts) = manifest.extensions.take() {
+            stripped_extensions = stripped_extensions.saturating_add(exts.len());
+        }
+    }
+
+    manifest.validate()?;
+    let graph_identity = manifest.graph_identity()?;
+    let manifest_json = manifest.to_json_string()?;
+
+    {
+        let file = File::create(dest).map_err(|e| {
+            ProtocolError::new(
+                ErrorCode::StorageUnavailable,
+                format!("failed creating scoped bundle file: {e}"),
+            )
+        })?;
+        let mut zip = ZipWriter::new(file);
+        let zip_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        zip.start_file("manifest.json", zip_opts).map_err(zip_err)?;
+        zip.write_all(manifest_json.as_bytes()).map_err(|e| {
+            ProtocolError::new(ErrorCode::StorageUnavailable, format!("zip write: {e}"))
+        })?;
+
+        for (obj_id, bytes) in &bundled_objects {
+            let entry_name = format!("objects/{obj_id}");
+            validate_bundle_entry_path(&entry_name)?;
+            zip.start_file(entry_name, zip_opts).map_err(zip_err)?;
+            zip.write_all(bytes).map_err(|e| {
+                ProtocolError::new(ErrorCode::StorageUnavailable, format!("zip write: {e}"))
+            })?;
+        }
+        zip.finish().map_err(zip_err)?;
+    }
+
+    // Enforce packed byte limit and compute exact bundle digest before publishing.
+    let meta = std::fs::metadata(dest).map_err(|e| {
+        ProtocolError::new(
+            ErrorCode::StorageUnavailable,
+            format!("stat scoped bundle: {e}"),
+        )
+    })?;
+    let packed_bytes = meta.len();
+    if packed_bytes > options.max_packed_bytes {
+        let _ = std::fs::remove_file(dest);
+        return Err(ProtocolError::new(
+            ErrorCode::LimitExceeded,
+            format!(
+                "snapshot size ({packed_bytes} bytes) exceeds maximum allowed share size ({} bytes)",
+                options.max_packed_bytes
+            ),
+        ));
+    }
+
+    let mut hasher = Sha256::new();
+    let mut reader = File::open(dest).map_err(|e| {
+        ProtocolError::new(
+            ErrorCode::StorageUnavailable,
+            format!("read scoped bundle: {e}"),
+        )
+    })?;
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let n = reader.read(&mut chunk).map_err(|e| {
+            ProtocolError::new(
+                ErrorCode::StorageUnavailable,
+                format!("hash scoped bundle: {e}"),
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&chunk[..n]);
+    }
+    let bundle_sha256 = format!("sha256:{}", hex::encode(hasher.finalize()));
+
+    // Self-verify the staged archive before returning so broken bundles are never offered.
+    let _ = verify_ctxpack(dest)?;
+
+    Ok(ScopedExportReport {
+        capsule_id: capsule_id.to_string(),
+        revision_id: source_revision,
+        graph_identity,
+        bundle_sha256,
+        packed_bytes,
+        node_count: manifest.nodes.len(),
+        edge_count: manifest.edges.len(),
+        bundled_objects: bundled_objects.len(),
+        excluded_nodes,
+        stripped_extensions,
+        external_ref_count,
+    })
+}
+
+/// Verifies a staged `.ctxpack` against `expected_bundle_sha256` and imports it as a fresh local
+/// fork atomically together with a durable transfer receipt (`transfer_id`).
+///
+/// Returns `(ImportReport, already_imported)`.
+pub fn import_ctxpack_with_receipt(
+    store: &VaultStore,
+    bundle_path: impl AsRef<Path>,
+    namespace: &str,
+    requested_alias: Option<&str>,
+    transfer_id: &str,
+    expected_bundle_sha256: &str,
+) -> Result<(ImportReport, bool), ProtocolError> {
+    let path = bundle_path.as_ref();
+    let mut hasher = Sha256::new();
+    let mut reader = File::open(path).map_err(|e| {
+        ProtocolError::new(
+            ErrorCode::NotFound,
+            format!("cannot open staged bundle: {e}"),
+        )
+    })?;
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| {
+            ProtocolError::new(
+                ErrorCode::StorageUnavailable,
+                format!("read staged bundle: {e}"),
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let actual_sha256 = format!("sha256:{}", hex::encode(hasher.finalize()));
+    if actual_sha256 != expected_bundle_sha256 {
+        return Err(ProtocolError::new(
+            ErrorCode::IntegrityMismatch,
+            "staged bundle digest does not match authenticated offer digest",
+        ));
+    }
+
+    let mut verified = verify_ctxpack(path)?;
+    let source_capsule_id = verified.manifest.id.clone();
+    let imported_tag = format!("ctxshare:{transfer_id}");
+
+    for node in &mut verified.manifest.nodes {
+        node.origin.authenticated = Some(false);
+        node.origin.imported_from = Some(imported_tag.clone());
+    }
+    for edge in &mut verified.manifest.edges {
+        if let Some(orig) = &mut edge.origin {
+            orig.authenticated = Some(false);
+            orig.imported_from = Some(imported_tag.clone());
+        }
+    }
+
+    let imported_nodes = verified.manifest.nodes.len();
+    let imported_edges = verified.manifest.edges.len();
+    let (summary, already_imported) = store.import_verified_manifest_with_receipt(
+        verified.manifest,
+        &verified.objects,
+        namespace,
+        requested_alias,
+        transfer_id,
+        expected_bundle_sha256,
+    )?;
+
+    Ok((
+        ImportReport {
+            mode: "fork".to_string(),
+            source_capsule_id,
+            capsule: summary,
+            imported_nodes,
+            imported_edges,
+        },
+        already_imported,
+    ))
 }
 
 #[allow(clippy::needless_pass_by_value)]

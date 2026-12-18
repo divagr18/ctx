@@ -1,0 +1,53 @@
+{
+  "version": "ctx-share-v1-4096",
+  "wordlistSha256": "sha256:288d50ecf462fe05fdf66f1b8a2eee598b79da6685099740e3787752aa0ffc5e",
+  "valid": [
+    {
+      "code": "aardvark.aardvark.aardvark.aardvark",
+      "slot": 1,
+      "secretIndices": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "code": "zither.zither.zither.zither",
+      "slot": 4096,
+      "secretIndices": [
+        4095,
+        4095,
+        4095
+      ]
+    },
+    {
+      "code": "amber.velvet.north.river",
+      "slot": 163,
+      "secretIndices": [
+        3982,
+        3195,
+        3504
+      ]
+    },
+    {
+      "code": "  AMBER.Velvet.NORTH.river  ",
+      "normalized": "amber.velvet.north.river",
+      "slot": 163,
+      "secretIndices": [
+        3982,
+        3195,
+        3504
+      ]
+    }
+  ],
+  "invalid": [
+    "cedar.glass.orbit",
+    "amber.velvet.north.river.extra",
+    "amber-velvet-north-river",
+    "amber.velvet..river",
+    "amber.velvet.north.notawordxyz",
+    "amber.velvet.north.​river",
+    "0.velvet.north.river",
+    ""
+  ]
+}

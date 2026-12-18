@@ -1,0 +1,25 @@
+# Self-hosted ctx-share-server deployment (Phase 6.1 & 6.5)
+# Terminate TLS (wss://) in front of port 8787 with Caddy, nginx, or a cloud load balancer.
+services:
+  ctx-share-server:
+    build:
+      context: ../..
+      dockerfile: deploy/sharing/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      CTX_SHARE_BIND: "0.0.0.0:8787"
+      CTX_SHARE_MAX_SLOTS: "4096"
+      CTX_SHARE_MAX_PER_IP: "64"
+      CTX_SHARE_MAX_BYTES: "25165824"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M

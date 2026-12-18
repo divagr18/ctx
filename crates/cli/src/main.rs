@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod inspector;
+mod share_cmd;
 mod tui;
 mod ux;
 
@@ -29,12 +30,12 @@ use uuid::Uuid;
 #[cfg(windows)]
 use ctx_store::crypto::DpapiKeyProtector;
 
+use crate::share_cmd::{run_config, run_receive, run_share, ConfigCommand, ReceiveArgs, ShareArgs};
 use crate::ux::{
     capsule_title_snippet, classify_smart_arg, clear_active_if_matches, collect_directory_nodes,
-    create_ephemeral_share, default_share_dir, format_bytes, format_relative_time,
-    get_active_context, make_bytes_node, make_text_node, make_url_node, receive_ephemeral_share,
-    render_copy_content, render_quick_view, safe_node_id_from_label, set_active_context,
-    write_to_clipboard, SmartArg,
+    format_bytes, format_relative_time, get_active_context, make_bytes_node, make_text_node,
+    make_url_node, render_copy_content, render_quick_view, safe_node_id_from_label,
+    set_active_context, write_to_clipboard, SmartArg,
 };
 
 #[derive(Debug, Parser)]
@@ -123,7 +124,7 @@ enum Commands {
         target: Option<String>,
     },
 
-    /// Share the active (or specified) context via a temporary 3-word code.
+    /// Share a frozen snapshot via live internet transfer (4-word code) or trusted folder (3-word code).
     Share {
         /// Optional context alias, ctx:// URI, or UUID (defaults to active context).
         target: Option<String>,
@@ -132,19 +133,65 @@ enum Commands {
         #[arg(long, default_value_t = 10)]
         ttl: i64,
 
-        /// Optional share rendezvous directory (defaults to `CTX_SHARE_DIR` or local shares).
+        /// Use live internet transfer with a temporary 4-word pairing code.
         #[arg(long)]
-        relay_dir: Option<PathBuf>,
+        internet: bool,
+
+        /// Explicit trusted-folder transfer directory (legacy `--relay-dir` alias supported).
+        #[arg(long, alias = "relay-dir")]
+        folder: Option<PathBuf>,
+
+        /// Override internet rendezvous relay endpoint (`wss://...` or `ws://...`).
+        #[arg(long)]
+        relay: Option<String>,
+
+        /// Route all internet transfer traffic strictly through the relay without direct peer hints.
+        #[arg(long)]
+        relay_only: bool,
+
+        /// Freeze and verify the snapshot locally and print its summary without publishing a code.
+        #[arg(long)]
+        preview: bool,
     },
 
-    /// Receive a shared context using a temporary 3-word share code.
+    /// Receive a shared snapshot using a 4-word internet code, 3-word folder code, or hidden prompt.
     Receive {
-        /// Temporary 3-word share code (e.g. amber.velvet.north).
-        code: String,
+        /// Share code (omit for hidden interactive entry, or pass `--code-stdin`).
+        code: Option<String>,
 
-        /// Optional share rendezvous directory (defaults to `CTX_SHARE_DIR` or local shares).
+        /// Read the share code from stdin (keeps code out of shell history and process arguments).
+        #[arg(long, conflicts_with = "code")]
+        code_stdin: bool,
+
+        /// Force internet transfer mode.
         #[arg(long)]
-        relay_dir: Option<PathBuf>,
+        internet: bool,
+
+        /// Explicit trusted-folder transfer directory (legacy `--relay-dir` alias supported).
+        #[arg(long, alias = "relay-dir")]
+        folder: Option<PathBuf>,
+
+        /// Override internet rendezvous relay endpoint (`wss://...` or `ws://...`).
+        #[arg(long)]
+        relay: Option<String>,
+
+        /// Route all internet transfer traffic strictly through the relay without direct peer hints.
+        #[arg(long)]
+        relay_only: bool,
+
+        /// Accept the offered internet snapshot without an interactive confirmation prompt.
+        #[arg(long)]
+        accept: bool,
+
+        /// Save the received context without switching the active context in this directory.
+        #[arg(long)]
+        no_activate: bool,
+    },
+
+    /// Configure local sharing mode, self-hosted relay profile, and connectivity diagnostics.
+    Config {
+        #[command(subcommand)]
+        action: ConfigCommand,
     },
 
     /// Search across contexts by content, filename, or alias.
@@ -451,6 +498,17 @@ fn open_vault(vault_dir: &Path, passphrase: Option<&str>) -> Result<VaultStore, 
     VaultStore::open(vault_dir, protector.as_ref(), VaultConfig::default())
 }
 
+fn resolve_live_target(
+    store: &VaultStore,
+    target: &str,
+) -> Result<(String, String), ProtocolError> {
+    if target.contains('?') {
+        return Err(ProtocolError::new(ErrorCode::InvalidRequest,
+            "use a live context alias for this operation, without revision or projection parameters"));
+    }
+    resolve_target(store, target, None)
+}
+
 fn resolve_target(
     store: &VaultStore,
     target: &str,
@@ -462,6 +520,12 @@ fn resolve_target(
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("ctx://"));
     if is_uri_scheme || trimmed.starts_with("CTX[") {
         let resolved = store.resolve_uri(trimmed)?;
+        if resolved.node_id.is_some() {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                "this command requires a whole context, not a node URI",
+            ));
+        }
         let rev = explicit_rev
             .map(ToString::to_string)
             .unwrap_or(resolved.revision_id);
@@ -477,6 +541,12 @@ fn resolve_target(
     }
 
     let resolved = store.resolve_uri(&format!("ctx://{trimmed}"))?;
+    if resolved.node_id.is_some() {
+        return Err(ProtocolError::new(
+            ErrorCode::InvalidRequest,
+            "expected a context alias, not a node path",
+        ));
+    }
     let rev = explicit_rev
         .map(ToString::to_string)
         .unwrap_or(resolved.revision_id);
@@ -832,7 +902,7 @@ fn handle_add(
             ));
         }
         let (capsule_id, _) = if let Some(first) = args.first() {
-            resolve_target(store, first, None)?
+            resolve_live_target(store, first)?
         } else {
             resolve_target_or_active(vault_dir, store, None)?
         };
@@ -944,7 +1014,7 @@ fn handle_add(
     let piped = read_piped_stdin()?;
     let (capsule_id, item_args): (String, &[String]) = match args.split_first() {
         Some((first, rest)) if is_context_reference(first) => {
-            (resolve_target(store, first, None)?.0, rest)
+            (resolve_live_target(store, first)?.0, rest)
         }
         _ => (resolve_target_or_active(vault_dir, store, None)?.0, args),
     };
@@ -1015,7 +1085,10 @@ fn handle_undo(
     target: Option<&str>,
     json_mode: bool,
 ) -> Result<(), ProtocolError> {
-    let (capsule_id, head_rev) = resolve_target_or_active(vault_dir, store, target)?;
+    let (capsule_id, head_rev) = match target {
+        Some(t) => resolve_live_target(store, t)?,
+        None => resolve_target_or_active(vault_dir, store, None)?,
+    };
     let summary = store.get_capsule_summary(&capsule_id)?;
     let current = store.inspect_capsule(&capsule_id, Some(&head_rev), ReadActivity::User)?;
     let parent_rev = current.parents.first().ok_or_else(|| {
@@ -1168,6 +1241,9 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
     let vault_dir = cli.vault.clone().unwrap_or_else(default_vault_dir);
 
     // Commands that do not require opening an existing vault first.
+    if let Some(Commands::Config { action }) = cli.command {
+        return run_config(&vault_dir, action, json_mode);
+    }
     match &cli.command {
         Some(Commands::Verify { bundle }) => {
             let verified = verify_ctxpack(bundle)?;
@@ -1264,7 +1340,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
         )?,
 
         Commands::Use { target } => {
-            let (capsule_id, _) = resolve_target(&store, &target, None)?;
+            let (capsule_id, _) = resolve_live_target(&store, &target)?;
             let summary = store.get_capsule_summary(&capsule_id)?;
             set_active_context(&vault_dir, &capsule_id)?;
             let label = display_alias(&summary);
@@ -1343,61 +1419,59 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
         Commands::Share {
             target,
             ttl,
-            relay_dir,
+            internet,
+            folder,
+            relay,
+            relay_only,
+            preview,
         } => {
             let (capsule_id, revision) =
                 resolve_target_or_active(&vault_dir, &store, target.as_deref())?;
-            let share_dir = relay_dir.unwrap_or_else(default_share_dir);
-            let created = create_ephemeral_share(&store, &capsule_id, &revision, &share_dir, ttl)?;
-            if json_mode {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "capsuleId": capsule_id,
-                        "shareCode": created.share_code,
-                        "expiresInMinutes": created.expires_in_minutes,
-                        "itemCount": created.item_count,
-                        "envelopePath": created.envelope_path,
-                    }))
-                    .unwrap_or_default()
-                );
-            } else {
-                println!("\n  Ready to share\n");
-                println!("  {}\n", created.share_code);
-                println!("  Receive with: ctx receive {}", created.share_code);
-                println!("  Expires in {} minutes\n", created.expires_in_minutes);
-            }
+            let summary = store.get_capsule_summary(&capsule_id)?;
+            run_share(
+                &vault_dir,
+                &store,
+                &ShareArgs {
+                    target,
+                    capsule_id,
+                    revision,
+                    display_alias: display_alias(&summary).to_string(),
+                    ttl,
+                    internet,
+                    folder,
+                    relay,
+                    relay_only,
+                    preview,
+                    json_mode,
+                },
+            )?;
         }
 
-        Commands::Receive { code, relay_dir } => {
-            let share_dir = relay_dir.unwrap_or_else(default_share_dir);
-            let recv = receive_ephemeral_share(&store, &code, &share_dir)?;
-            set_active_context(&vault_dir, &recv.capsule.id)?;
-            let label = display_alias(&recv.capsule);
-            if json_mode {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "senderHost": recv.sender_host,
-                        "itemCount": recv.item_count,
-                        "capsuleId": recv.capsule.id,
-                        "alias": recv.capsule.alias,
-                        "uri": canonical_uri_for(&recv.capsule),
-                    }))
-                    .unwrap_or_default()
-                );
-            } else {
-                let noun = if recv.item_count == 1 {
-                    "item"
-                } else {
-                    "items"
-                };
-                println!(
-                    "\n  Receiving {} {noun} from {}\n",
-                    recv.item_count, recv.sender_host
-                );
-                println!("  ✓ Context saved as {label}\n");
-            }
+        Commands::Receive {
+            code,
+            code_stdin,
+            internet,
+            folder,
+            relay,
+            relay_only,
+            accept,
+            no_activate,
+        } => {
+            run_receive(
+                &vault_dir,
+                &store,
+                &ReceiveArgs {
+                    code,
+                    code_stdin,
+                    internet,
+                    folder,
+                    relay,
+                    relay_only,
+                    accept,
+                    no_activate,
+                    json_mode,
+                },
+            )?;
         }
 
         Commands::Find { query } => handle_find(&store, &query, json_mode)?,
@@ -1407,7 +1481,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
         }
 
         Commands::Rm { target, permanent } => {
-            let (capsule_id, _) = resolve_target(&store, &target, None)?;
+            let (capsule_id, _) = resolve_live_target(&store, &target)?;
             let summary = store.get_capsule_summary(&capsule_id)?;
             let label = display_alias(&summary).to_string();
             if permanent {
@@ -1688,7 +1762,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
         }
 
         Commands::Pin { target, unpin } => {
-            let (capsule_id, _) = resolve_target(&store, &target, None)?;
+            let (capsule_id, _) = resolve_live_target(&store, &target)?;
             store.set_pinned(&capsule_id, !unpin)?;
             if json_mode {
                 println!(
@@ -1708,7 +1782,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
         }
 
         Commands::Archive { target, unarchive } => {
-            let (capsule_id, _) = resolve_target(&store, &target, None)?;
+            let (capsule_id, _) = resolve_live_target(&store, &target)?;
             store.set_archived(&capsule_id, !unarchive)?;
             if !unarchive {
                 clear_active_if_matches(&vault_dir, &capsule_id);
@@ -1772,7 +1846,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
             let mode = if restore {
                 ImportMode::Restore
             } else if let Some(merge_target) = merge {
-                let (target_capsule_id, _) = resolve_target(&store, &merge_target, None)?;
+                let (target_capsule_id, _) = resolve_live_target(&store, &merge_target)?;
                 ImportMode::Merge { target_capsule_id }
             } else if as_copy {
                 ImportMode::Fork
@@ -1808,7 +1882,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
         }
 
         Commands::Delete { target } => {
-            let (capsule_id, _) = resolve_target(&store, &target, None)?;
+            let (capsule_id, _) = resolve_live_target(&store, &target)?;
             store.delete_capsule(&capsule_id)?;
             clear_active_if_matches(&vault_dir, &capsule_id);
             if json_mode {
@@ -1874,7 +1948,9 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
             }
         }
 
-        Commands::Verify { .. } | Commands::Restore { .. } => unreachable!(),
+        Commands::Config { .. } | Commands::Verify { .. } | Commands::Restore { .. } => {
+            unreachable!()
+        }
     }
 
     Ok(())

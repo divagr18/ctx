@@ -160,6 +160,14 @@ CREATE TABLE IF NOT EXISTS derived_caches (
 );
 CREATE INDEX IF NOT EXISTS idx_derived_caches_capsule ON derived_caches(capsule_id);
 
+CREATE TABLE IF NOT EXISTS transfer_receipts (
+    transfer_id TEXT PRIMARY KEY,
+    bundle_digest TEXT NOT NULL,
+    capsule_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_transfer_receipts_created ON transfer_receipts(created_at);
+
 DROP TABLE IF EXISTS fts_nodes;
 ";
 

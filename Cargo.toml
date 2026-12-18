@@ -11,6 +11,7 @@ members = [
     "crates/mcp",
     "crates/vfs",
     "crates/replication",
+    "crates/transfer",
     "relay",
     "apps/windows-tray",
 ]
@@ -49,6 +50,8 @@ ctx-policy = { path = "crates/policy" }
 ctx-projection = { path = "crates/projection" }
 ctx-protocol = { path = "crates/protocol" }
 ctx-store = { path = "crates/store" }
+ctx-transfer = { path = "crates/transfer" }
+futures-util = "0.3"
 hex = "0.4"
 hkdf = "0.12"
 percent-encoding = "2.3"
@@ -58,9 +61,11 @@ rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 sha2 = "0.10"
+spake2 = "0.4.0"
 tempfile = "3.15"
 thiserror = "2.0"
 tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
+tokio-tungstenite = { version = "0.26.2", features = ["rustls-tls-webpki-roots"] }
 uuid = { version = ">=1.16.0, <1.18.0", features = ["v4", "v7", "serde"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

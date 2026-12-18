@@ -5,27 +5,18 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use ctx_policy::{DisclosurePolicy, EffectiveAccess, Operation, RevisionScope};
 use ctx_projection::redaction::RedactionConfig;
 use ctx_projection::renderer::{project_capsule, ProjectionRequest, RenderFormat};
-use ctx_protocol::alias::generate_alias;
 use ctx_protocol::error::{ErrorCode, ProtocolError};
 use ctx_protocol::manifest::{
     CaptureKind, ExternalRef, Manifest, Node, OriginRecord, PayloadDescriptor,
 };
-use ctx_store::bundle::{export_ctxpack, import_ctxpack, ExportOptions, ImportMode};
-use ctx_store::crypto::length_prefixed_aad;
 use ctx_store::vault::{CapsuleSummary, VaultStore};
-use hkdf::Hkdf;
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
-use uuid::Uuid;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -277,6 +268,12 @@ pub fn classify_smart_arg(
             || trimmed.starts_with("CTX[");
         if is_ctx_uri {
             let resolved = store.resolve_uri(trimmed)?;
+            if resolved.node_id.is_some() {
+                return Err(ProtocolError::new(
+                    ErrorCode::InvalidRequest,
+                    "quick view requires a whole context, not a node URI",
+                ));
+            }
             return Ok(SmartArg::ExistingContext {
                 capsule_id: resolved.capsule_id,
                 revision_id: resolved.revision_id,
@@ -782,214 +779,4 @@ pub fn write_to_clipboard(text: &str) -> Result<(), ProtocolError> {
             "no system clipboard utility found (install wl-copy, xclip, or xsel)",
         ))
     }
-}
-
-/// Sealed one-time share envelope stored in the rendezvous share directory.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ShareEnvelopeFile {
-    version: u32,
-    sender_host: String,
-    item_count: usize,
-    expires_at: DateTime<Utc>,
-    salt_hex: String,
-    nonce_hex: String,
-    ciphertext_b64: String,
-}
-
-#[derive(Debug)]
-pub struct ShareCreated {
-    pub share_code: String,
-    pub expires_in_minutes: i64,
-    pub item_count: usize,
-    pub envelope_path: PathBuf,
-}
-
-#[derive(Debug)]
-pub struct ShareReceived {
-    pub sender_host: String,
-    pub item_count: usize,
-    pub capsule: CapsuleSummary,
-}
-
-pub fn default_share_dir() -> PathBuf {
-    if let Ok(custom) = std::env::var("CTX_SHARE_DIR") {
-        if !custom.is_empty() {
-            return PathBuf::from(custom);
-        }
-    }
-    std::env::var_os("LOCALAPPDATA")
-        .map_or_else(|| PathBuf::from(".ctx-vault"), PathBuf::from)
-        .join("ctx")
-        .join("shares")
-}
-
-fn derive_share_key(share_code: &str, salt: &[u8; 16]) -> [u8; 32] {
-    let hk = Hkdf::<Sha256>::new(Some(salt), share_code.as_bytes());
-    let mut key = [0u8; 32];
-    hk.expand(b"ctx:share-envelope:v1", &mut key)
-        .expect("32-byte HKDF");
-    key
-}
-
-/// Creates a temporary, independent 3-word share code and seals an encrypted one-time `.ctxpack`.
-pub fn create_ephemeral_share(
-    store: &VaultStore,
-    capsule_id: &str,
-    revision: &str,
-    share_dir: &Path,
-    ttl_minutes: i64,
-) -> Result<ShareCreated, ProtocolError> {
-    if !(1..=1440).contains(&ttl_minutes) {
-        return Err(ProtocolError::new(
-            ErrorCode::InvalidRequest,
-            "share TTL must be between 1 and 1440 minutes",
-        ));
-    }
-    fs::create_dir_all(share_dir).map_err(|e| {
-        ProtocolError::new(ErrorCode::StorageUnavailable, format!("share dir: {e}"))
-    })?;
-
-    let tmp_pack = share_dir.join(format!(".stage-{}.ctxpack", Uuid::now_v7().simple()));
-    let report = export_ctxpack(
-        store,
-        capsule_id,
-        &tmp_pack,
-        &ExportOptions {
-            revision: Some(revision.to_owned()),
-            ..ExportOptions::default()
-        },
-    )?;
-    let pack_bytes = fs::read(&tmp_pack).map_err(|e| {
-        ProtocolError::new(ErrorCode::StorageUnavailable, format!("read pack: {e}"))
-    })?;
-    let _ = fs::remove_file(&tmp_pack);
-
-    let mut share_code = generate_alias();
-    while share_dir.join(format!("{share_code}.ctxshare")).exists() {
-        share_code = generate_alias();
-    }
-
-    let mut salt = [0u8; 16];
-    let mut nonce = [0u8; 12];
-    rand::rng().fill_bytes(&mut salt);
-    rand::rng().fill_bytes(&mut nonce);
-
-    let key = derive_share_key(&share_code, &salt);
-    let aad = length_prefixed_aad(&["ctx:share:v1", &share_code]);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-    let ciphertext = cipher
-        .encrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
-                msg: &pack_bytes,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| ProtocolError::new(ErrorCode::InternalError, "share encrypt failed"))?;
-
-    let sender_host = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "local device".to_string());
-
-    let env = ShareEnvelopeFile {
-        version: 1,
-        sender_host,
-        item_count: report.node_count,
-        expires_at: Utc::now() + Duration::minutes(ttl_minutes),
-        salt_hex: hex::encode(salt),
-        nonce_hex: hex::encode(nonce),
-        ciphertext_b64: STANDARD.encode(ciphertext),
-    };
-    let envelope_path = share_dir.join(format!("{share_code}.ctxshare"));
-    let body = serde_json::to_string_pretty(&env)
-        .map_err(|e| ProtocolError::new(ErrorCode::InternalError, format!("share encode: {e}")))?;
-    fs::write(&envelope_path, body).map_err(|e| {
-        ProtocolError::new(ErrorCode::StorageUnavailable, format!("write share: {e}"))
-    })?;
-
-    Ok(ShareCreated {
-        share_code,
-        expires_in_minutes: ttl_minutes,
-        item_count: report.node_count,
-        envelope_path,
-    })
-}
-
-/// Claims, verifies, decrypts, and burns a one-time 3-word share code into the local vault.
-pub fn receive_ephemeral_share(
-    store: &VaultStore,
-    share_code: &str,
-    share_dir: &Path,
-) -> Result<ShareReceived, ProtocolError> {
-    let code = share_code.trim().to_ascii_lowercase();
-    if !looks_like_three_word_alias(&code) {
-        return Err(ProtocolError::new(
-            ErrorCode::InvalidRequest,
-            "share code must be three words (e.g. amber.velvet.north)",
-        ));
-    }
-    let envelope_path = share_dir.join(format!("{code}.ctxshare"));
-    let raw = fs::read_to_string(&envelope_path).map_err(|_| {
-        ProtocolError::new(
-            ErrorCode::NotFound,
-            format!("share '{code}' not found or already claimed"),
-        )
-    })?;
-    let env: ShareEnvelopeFile = serde_json::from_str(&raw)
-        .map_err(|_| ProtocolError::new(ErrorCode::IntegrityMismatch, "corrupt share envelope"))?;
-
-    if Utc::now() >= env.expires_at {
-        let _ = fs::remove_file(&envelope_path);
-        return Err(ProtocolError::new(
-            ErrorCode::Unauthorized,
-            format!("share '{code}' has expired"),
-        ));
-    }
-
-    let salt_vec = hex::decode(&env.salt_hex)
-        .map_err(|_| ProtocolError::new(ErrorCode::IntegrityMismatch, "invalid share salt"))?;
-    let nonce_vec = hex::decode(&env.nonce_hex)
-        .map_err(|_| ProtocolError::new(ErrorCode::IntegrityMismatch, "invalid share nonce"))?;
-    let salt: [u8; 16] = salt_vec.try_into().map_err(|_| {
-        ProtocolError::new(ErrorCode::IntegrityMismatch, "invalid share salt length")
-    })?;
-    let nonce: [u8; 12] = nonce_vec.try_into().map_err(|_| {
-        ProtocolError::new(ErrorCode::IntegrityMismatch, "invalid share nonce length")
-    })?;
-    let ct = STANDARD.decode(&env.ciphertext_b64).map_err(|_| {
-        ProtocolError::new(ErrorCode::IntegrityMismatch, "invalid share ciphertext")
-    })?;
-
-    let key = derive_share_key(&code, &salt);
-    let aad = length_prefixed_aad(&["ctx:share:v1", &code]);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-    let pack_bytes = cipher
-        .decrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
-                msg: &ct,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| {
-            ProtocolError::new(ErrorCode::IntegrityMismatch, "share authentication failed")
-        })?;
-
-    let tmp_pack = share_dir.join(format!(".recv-{}.ctxpack", Uuid::now_v7().simple()));
-    fs::write(&tmp_pack, &pack_bytes).map_err(|e| {
-        ProtocolError::new(ErrorCode::StorageUnavailable, format!("stage recv: {e}"))
-    })?;
-    let imported = import_ctxpack(store, &tmp_pack, ImportMode::Fork, "local", None);
-    let _ = fs::remove_file(&tmp_pack);
-    let report = imported?;
-
-    // Burn the one-time share envelope on successful import!
-    let _ = fs::remove_file(&envelope_path);
-
-    Ok(ShareReceived {
-        sender_host: env.sender_host,
-        item_count: env.item_count,
-        capsule: report.capsule,
-    })
 }

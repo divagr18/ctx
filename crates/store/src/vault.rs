@@ -82,6 +82,16 @@ impl Default for VaultConfig {
     }
 }
 
+/// Durable record proving an internet transfer completed and committed locally.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferReceipt {
+    pub transfer_id: String,
+    pub bundle_digest: String,
+    pub capsule_id: String,
+    pub created_at: String,
+}
+
 /// Summary metadata for a stored capsule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2441,12 +2451,104 @@ impl VaultStore {
     /// under `self.writer` (eliminating existence-check and GC races).
     pub fn import_verified_manifest(
         &self,
-        mut manifest: Manifest,
+        manifest: Manifest,
         objects: &BTreeMap<String, Vec<u8>>,
         namespace: &str,
         requested_alias: Option<&str>,
         preserve_exact_ids: bool,
     ) -> Result<CapsuleSummary, ProtocolError> {
+        let (summary, _) = self.import_verified_manifest_inner(
+            manifest,
+            objects,
+            namespace,
+            requested_alias,
+            preserve_exact_ids,
+            None,
+        )?;
+        Ok(summary)
+    }
+
+    /// Commits a pre-verified fork import together with a durable transfer receipt in one atomic
+    /// `SQLite` transaction. Returns `(summary, already_imported)`.
+    ///
+    /// If `transfer_id` was already committed with the exact same `bundle_digest`, returns the
+    /// existing `CapsuleSummary` without creating a duplicate capsule. If `transfer_id` was
+    /// committed with a different `bundle_digest`, fails closed with `IntegrityMismatch`.
+    pub fn import_verified_manifest_with_receipt(
+        &self,
+        manifest: Manifest,
+        objects: &BTreeMap<String, Vec<u8>>,
+        namespace: &str,
+        requested_alias: Option<&str>,
+        transfer_id: &str,
+        bundle_digest: &str,
+    ) -> Result<(CapsuleSummary, bool), ProtocolError> {
+        if transfer_id.trim().is_empty() || bundle_digest.trim().is_empty() {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                "transfer_id and bundle_digest must be non-empty",
+            ));
+        }
+        self.import_verified_manifest_inner(
+            manifest,
+            objects,
+            namespace,
+            requested_alias,
+            false,
+            Some((transfer_id, bundle_digest)),
+        )
+    }
+
+    /// Looks up a previously committed transfer receipt by `transfer_id`.
+    pub fn get_transfer_receipt(
+        &self,
+        transfer_id: &str,
+    ) -> Result<Option<TransferReceipt>, ProtocolError> {
+        let _kr = self.current_keyring()?;
+        let conn = self.open_read_conn()?;
+        conn.query_row(
+            "SELECT transfer_id, bundle_digest, capsule_id, created_at
+             FROM transfer_receipts WHERE transfer_id = ?1",
+            [transfer_id],
+            |r| {
+                Ok(TransferReceipt {
+                    transfer_id: r.get(0)?,
+                    bundle_digest: r.get(1)?,
+                    capsule_id: r.get(2)?,
+                    created_at: r.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(db_err)
+    }
+
+    /// Prunes local transfer receipts older than `older_than_rfc3339`.
+    pub fn prune_transfer_receipts(
+        &self,
+        older_than_rfc3339: &str,
+    ) -> Result<usize, ProtocolError> {
+        let _kr = self.current_keyring()?;
+        let conn = self
+            .writer
+            .lock()
+            .map_err(|_| ProtocolError::new(ErrorCode::InternalError, "writer lock poisoned"))?;
+        conn.execute(
+            "DELETE FROM transfer_receipts WHERE created_at < ?1",
+            [older_than_rfc3339],
+        )
+        .map_err(db_err)
+    }
+
+    fn import_verified_manifest_inner(
+        &self,
+        mut manifest: Manifest,
+        objects: &BTreeMap<String, Vec<u8>>,
+        namespace: &str,
+        requested_alias: Option<&str>,
+        preserve_exact_ids: bool,
+        receipt: Option<(&str, &str)>,
+    ) -> Result<(CapsuleSummary, bool), ProtocolError> {
         let kr = self.current_keyring()?;
         if !self
             .config
@@ -2467,6 +2569,31 @@ impl VaultStore {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_err)?;
+
+        if let Some((transfer_id, bundle_digest)) = receipt {
+            let existing: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT bundle_digest, capsule_id FROM transfer_receipts WHERE transfer_id = ?1",
+                    [transfer_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(db_err)?;
+            if let Some((saved_digest, saved_capsule_id)) = existing {
+                if saved_digest != bundle_digest {
+                    return Err(ProtocolError::new(
+                        ErrorCode::IntegrityMismatch,
+                        format!(
+                            "transfer '{transfer_id}' was already recorded with a different digest"
+                        ),
+                    ));
+                }
+                drop(tx);
+                drop(conn);
+                let summary = self.get_capsule_summary(&saved_capsule_id)?;
+                return Ok((summary, true));
+            }
+        }
 
         if preserve_exact_ids {
             let exists: Option<i64> = tx
@@ -2620,6 +2747,15 @@ impl VaultStore {
 
         index_manifest_metadata_in_tx(&tx, &manifest)?;
 
+        if let Some((transfer_id, bundle_digest)) = receipt {
+            tx.execute(
+                "INSERT INTO transfer_receipts (transfer_id, bundle_digest, capsule_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![transfer_id, bundle_digest, manifest.id, now],
+            )
+            .map_err(db_err)?;
+        }
+
         tx.execute(
             "INSERT INTO event_outbox (capsule_id, revision_id, event_kind, created_at)
              VALUES (?1, ?2, 'capsule.imported', ?3)",
@@ -2632,18 +2768,21 @@ impl VaultStore {
         let searchable = extract_searchable_texts_with_blobs(&manifest, &self.blobs, &kr);
         self.update_search_index_for_capsule(&manifest.id, searchable);
 
-        Ok(CapsuleSummary {
-            id: manifest.id,
-            alias: Some(assigned_alias),
-            head_revision: manifest.revision,
-            local_seq: 1,
-            pinned: false,
-            archived: false,
-            retention_class: RetentionClass::Active,
-            created_at: now.clone(),
-            last_user_activity_at: now,
-            last_background_read_at: None,
-        })
+        Ok((
+            CapsuleSummary {
+                id: manifest.id,
+                alias: Some(assigned_alias),
+                head_revision: manifest.revision,
+                local_seq: 1,
+                pinned: false,
+                archived: false,
+                retention_class: RetentionClass::Active,
+                created_at: now.clone(),
+                last_user_activity_at: now,
+                last_background_read_at: None,
+            },
+            false,
+        ))
     }
 }
 

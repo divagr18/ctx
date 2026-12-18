@@ -10,7 +10,7 @@ $CargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
 $LocalBin = Join-Path $env:LOCALAPPDATA "ctx\bin"
 $LocalTools = Join-Path $env:LOCALAPPDATA "ctx\tools"
 
-$Binaries = @("ctx.exe", "ctx-daemon.exe", "ctx-mcp.exe", "ctx-native-host.exe")
+$Binaries = @("ctx.exe", "ctx-daemon.exe", "ctx-mcp.exe", "ctx-native-host.exe", "ctx-share-server.exe")
 
 foreach ($bin in $Binaries) {
     $src = Join-Path $ReleaseDir $bin

@@ -42,6 +42,8 @@ ctx "Investigating checkout latency" .\trace.log .\screenshot.png
 
 # 2. Add more without repeating the address
 ctx add "Found the retry bug"
+# Pipe to a specific context without switching the active one
+# git diff | ctx add cedar.glass.orbit
 "diff --git a/checkout.rs b/checkout.rs`n+retry()" | ctx add
 
 # 3. Recall by typing the three words (replace with the 3 words printed above)
@@ -71,22 +73,50 @@ Remove-Item Env:CTX_VAULT_DIR
 
 ## 3. Sharing between two vaults or machines
 
-`ctx share` creates an independent, temporary 3-word share code backed by a one-time AES-256-GCM
-encrypted envelope (default TTL: 10 minutes). Once claimed by `ctx receive`, the envelope is burned:
+`ctx` supports three distinct transfer paths with zero silent fallback between them:
+
+### Live internet transfer (4-word PAKE code)
+
+Keep three words for contexts you own, and use four fresh words (`slot.w2.w3.w4`) for a temporary
+one-shot invitation across networks. Both peers stay online until the recipient saves the snapshot.
+Edits on the sender after code creation never alter the frozen snapshot, and sender only sees
+`Saved by recipient` after the receiver commits a durable transactional receipt.
+
+```powershell
+# 1. Start a local or self-hosted ctx-share-server (see deploy/sharing/README.md)
+ctx-share-server
+
+# 2. Point ctx at your relay and verify connectivity without sending any data
+ctx config set rendezvous-url ws://127.0.0.1:8787
+ctx config check
+
+# 3. Preview what will be shared locally (zero network traffic)
+ctx share --preview
+
+# 4. Sender creates a temporary 4-word invitation (add --relay-only to hide direct IP hints)
+ctx share --internet
+
+# 5. Recipient receives (omit the code for a hidden prompt, or pass --code-stdin)
+ctx receive amber.velvet.north.river
+```
+
+### Trusted-folder sharing (3-word legacy code)
+
+When both machines share a trusted directory, pass `--folder <path>` (or legacy `--relay-dir` /
+`CTX_SHARE_DIR`). Three-word codes are always handled locally and never contact a network relay:
 
 ```powershell
 # Sender
-ctx share
+ctx share --folder \\server\trusted-share
 #   Ready to share
 #   amber.velvet.north
-#   Receive with: ctx receive amber.velvet.north
 #   Expires in 10 minutes
 
-# Recipient (can point to a shared folder / sync drive via --relay-dir or CTX_SHARE_DIR)
-ctx receive amber.velvet.north
+# Recipient
+ctx receive amber.velvet.north --folder \\server\trusted-share
 ```
 
-For portable offline archives that work forever with zero dependencies:
+### Offline portable `.ctxpack` bundles (zero lock-in)
 
 ```powershell
 ctx export <alias> --out .\incident.ctxpack
@@ -182,7 +212,7 @@ npm run sbom
 | `ctx use <alias>` | Switch active context for current project |
 | `ctx copy [alias] [--raw]` | Copy privacy-filtered Markdown (`--raw` skips redaction) |
 | `ctx link [alias]` | Copy `ctx://<alias>` |
-| `ctx share [alias] [--ttl 10]` | Create temporary one-time 3-word share code |
+| `ctx share [alias] [--ttl 10]` | Share through a trusted folder |
 | `ctx receive <code>` | Claim a shared context |
 | `ctx find "query"` | Search across contexts |
 | `ctx undo [alias]` | Undo the last change |
