@@ -1,0 +1,28 @@
+{
+  "version": "1.0",
+  "id": "01958d27-59d0-7000-8000-000000000500",
+  "revision": "01958d27-59d0-7000-8000-000000000501",
+  "parents": [],
+  "nodes": [
+    {
+      "id": "i18n-1",
+      "mediaType": "text/plain; charset=utf-8",
+      "payload": {
+        "base64": "2YXYsdit2KjYpyAtIOOBk+OCk+OBq+OBoeOBr+S4lueVjCAtIOCkqOCkruCkuOCljeCkpOClhyDwn4yN"
+      },
+      "origin": {
+        "actor": "local:cli",
+        "observedAt": "2026-12-17T12:00:00+05:30"
+      },
+      "extensions": {
+        "org.example.i18n": {
+          "title": "مرحبا — こんにちは — नमस्ते — café — 🌍",
+          "rtl": true,
+          "maxSafeInt": 9007199254740991,
+          "minSafeInt": -9007199254740991
+        }
+      }
+    }
+  ],
+  "edges": []
+}

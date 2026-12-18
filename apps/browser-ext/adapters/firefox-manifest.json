@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Universal Context Bus (CTX)",
+  "version": "0.1.0",
+  "description": "Firefox MV3 adapter sharing TypeScript capture core.",
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ctx-bridge@ctx.protocol.local",
+      "strict_min_version": "128.0"
+    }
+  },
+  "action": {
+    "default_title": "Capture or Insert CTX Capsule",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "scripts": ["background.js"]
+  }
+}

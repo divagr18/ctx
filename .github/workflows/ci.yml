@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  windows-full:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build workspace binaries
+        run: cargo build --workspace
+
+      - name: Run all Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Run TypeScript SDK, browser, mobile, and standalone reader tests
+        run: node --test sdk/ts/src/protocol.test.ts apps/browser-ext/shared/capture-core.test.ts apps/mobile-companion/mobile-client.test.ts tools/export-reader/read-ctxpack.test.mjs
+
+      - name: Run cross-language conformance suite
+        run: node tests/conformance/run-conformance.mjs
+
+      - name: Generate SBOM and artifact checksums
+        run: node packaging/release-verify.mjs

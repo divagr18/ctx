@@ -1,0 +1,15 @@
+{
+  "unsupported-version.json": "UNSUPPORTED_VERSION",
+  "unsupported-required-feature.json": "UNSUPPORTED_REQUIRED_FEATURE",
+  "invalid-uuid.json": "INVALID_MANIFEST",
+  "self-parent-revision.json": "INVALID_MANIFEST",
+  "duplicate-node-id.json": "INVALID_MANIFEST",
+  "dangling-edge-target.json": "INVALID_MANIFEST",
+  "invalid-base64.json": "INVALID_MANIFEST",
+  "invalid-digest-format.json": "INVALID_MANIFEST",
+  "external-ref-resolved-true.json": "INVALID_MANIFEST",
+  "missing-origin.json": "INVALID_MANIFEST",
+  "invalid-timestamp.json": "INVALID_MANIFEST",
+  "unsafe-integer-extension.json": "NUMERIC_OUT_OF_RANGE",
+  "path-traversal-object-id.json": "INVALID_MANIFEST"
+}

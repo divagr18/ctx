@@ -1,0 +1,32 @@
+{
+  "version": "1.0",
+  "id": "01958d27-59d0-7000-8000-000000000300",
+  "revision": "01958d27-59d0-7000-8000-000000000301",
+  "parents": [],
+  "nodes": [
+    {
+      "id": "a",
+      "mediaType": "text/plain",
+      "payload": { "base64": "Tm9kZSBB" },
+      "origin": { "actor": "local:cli", "observedAt": "2026-12-17T10:10:00Z" }
+    },
+    {
+      "id": "b",
+      "mediaType": "text/plain",
+      "payload": { "base64": "Tm9kZSBC" },
+      "origin": { "actor": "local:cli", "observedAt": "2026-12-17T10:10:01Z" }
+    },
+    {
+      "id": "c",
+      "mediaType": "text/plain",
+      "payload": { "base64": "Tm9kZSBD" },
+      "origin": { "actor": "local:cli", "observedAt": "2026-12-17T10:10:02Z" }
+    }
+  ],
+  "edges": [
+    { "id": "e-ab", "source": "a", "relation": "links", "target": "b" },
+    { "id": "e-bc", "source": "b", "relation": "links", "target": "c" },
+    { "id": "e-ca", "source": "c", "relation": "links", "target": "a" },
+    { "id": "e-self", "source": "a", "relation": "self-ref", "target": "a" }
+  ]
+}

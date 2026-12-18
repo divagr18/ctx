@@ -1,0 +1,22 @@
+{
+  "version": "1.0",
+  "id": "01958d27-59d0-7000-8000-000000000910",
+  "revision": "01958d27-59d0-7000-8000-000000000911",
+  "parents": [],
+  "nodes": [
+    {
+      "id": "n1",
+      "mediaType": "text/plain",
+      "payload": { "base64": "QQ==" },
+      "origin": { "actor": "local:cli", "observedAt": "2026-12-17T10:00:00Z" }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "n1",
+      "relation": "links",
+      "target": "does-not-exist"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "1.0",
+  "policyId": "example-enterprise-managed-v1",
+  "relayMode": "self_hosted_only",
+  "approvedDestinations": [
+    "editor:local-notepad",
+    "mcp:approved-ide",
+    "relay:ctx.corp.internal"
+  ],
+  "requireMandatoryMasks": true,
+  "deniedMediaTypes": ["application/x-msdownload"],
+  "captureExclusions": ["keepass.exe", "1password.exe"],
+  "permittedExtensions": ["ctx-chromium-signed-id"],
+  "allowDeviceEnrollment": true,
+  "auditRetentionDays": 180
+}

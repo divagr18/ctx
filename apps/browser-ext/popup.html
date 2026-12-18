@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>CTX Capsule Bridge</title>
+  <style>
+    body { font-family: system-ui, sans-serif; width: 320px; padding: 12px; margin: 0; }
+    button { width: 100%; margin: 6px 0; padding: 8px; cursor: pointer; }
+    pre { background: #f4f4f4; padding: 8px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
+    .warn { color: #8a4b00; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h3>CTX Local Bridge</h3>
+  <button id="btn-capture">Capture Selection / Excerpt</button>
+  <input id="uri-input" type="text" placeholder="ctx://cedar.glass.orbit" style="width:100%;box-sizing:border-box;padding:6px;" />
+  <button id="btn-preview">Preview Masked Insert</button>
+  <div id="preview-box" hidden>
+    <p class="warn">Preview before insertion (never autosubmits):</p>
+    <pre id="preview-text"></pre>
+    <button id="btn-confirm-insert">Insert Into Active Field</button>
+    <button id="btn-copy-fallback">Copy Snapshot Fallback</button>
+  </div>
+  <div id="status"></div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

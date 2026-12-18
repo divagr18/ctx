@@ -1,0 +1,11 @@
+{
+  "namespace": "ctx.profile.debugging.v1",
+  "version": "1.0.0",
+  "protocolRange": ">=1.0, <2.0",
+  "declarativeOnly": true,
+  "requiresTextFields": false,
+  "acceptedMediaTypes": ["text/plain", "text/markdown", "application/json", "application/octet-stream"],
+  "optionalFields": ["objective", "decisions", "attempts", "unresolvedQuestions", "nextAction"],
+  "recommendedLens": "coding",
+  "mcpToolsWhenEnabled": ["debug_add_attempt", "debug_record_decision"]
+}

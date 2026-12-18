@@ -1,0 +1,238 @@
+{
+  "valid": [
+    {
+      "name": "local-alias-shorthand",
+      "input": "ctx://cedar.glass.orbit",
+      "canonical": "ctx://cedar.glass.orbit",
+      "expected": {
+        "namespace": "local",
+        "targetKind": "alias",
+        "alias": "cedar.glass.orbit",
+        "nodeId": null,
+        "rev": null,
+        "lens": null,
+        "budget": null,
+        "byteBudget": null,
+        "fragment": null
+      }
+    },
+    {
+      "name": "local-alias-explicit-namespace-canonicalizes-to-shorthand",
+      "input": "CTX://LOCAL/cedar.glass.orbit",
+      "canonical": "ctx://cedar.glass.orbit",
+      "expected": {
+        "namespace": "local",
+        "targetKind": "alias",
+        "alias": "cedar.glass.orbit",
+        "nodeId": null,
+        "rev": null,
+        "lens": null,
+        "budget": null,
+        "byteBudget": null,
+        "fragment": null
+      }
+    },
+    {
+      "name": "local-alias-with-exact-revision",
+      "input": "ctx://local/cedar.glass.orbit?rev=01958d27-59d0-7000-8000-000000000002",
+      "canonical": "ctx://local/cedar.glass.orbit?rev=01958d27-59d0-7000-8000-000000000002",
+      "expected": {
+        "namespace": "local",
+        "targetKind": "alias",
+        "alias": "cedar.glass.orbit",
+        "nodeId": null,
+        "rev": "01958d27-59d0-7000-8000-000000000002",
+        "lens": null,
+        "budget": null,
+        "byteBudget": null,
+        "fragment": null
+      }
+    },
+    {
+      "name": "stable-node-reference-by-uuid",
+      "input": "ctx://local/id/01958d27-59d0-7000-8000-000000000001/nodes/n1",
+      "canonical": "ctx://local/id/01958d27-59d0-7000-8000-000000000001/nodes/n1",
+      "expected": {
+        "namespace": "local",
+        "targetKind": "capsuleId",
+        "capsuleId": "01958d27-59d0-7000-8000-000000000001",
+        "nodeId": "n1",
+        "rev": null,
+        "lens": null,
+        "budget": null,
+        "byteBudget": null,
+        "fragment": null
+      }
+    },
+    {
+      "name": "namespaced-alias-with-presentation-preferences",
+      "input": "ctx://team-eng/cedar.glass.orbit?lens=compact&budget=800",
+      "canonical": "ctx://team-eng/cedar.glass.orbit?budget=800&lens=compact",
+      "expected": {
+        "namespace": "team-eng",
+        "targetKind": "alias",
+        "alias": "cedar.glass.orbit",
+        "nodeId": null,
+        "rev": null,
+        "lens": "compact",
+        "budget": 800,
+        "byteBudget": null,
+        "fragment": null
+      }
+    },
+    {
+      "name": "capsule-id-with-fragment-and-extension-hint",
+      "input": "ctx://local/id/01958d27-59d0-7000-8000-000000000001?rev=01958d27-59d0-7000-8000-000000000002&x_view=split#line=42",
+      "canonical": "ctx://local/id/01958d27-59d0-7000-8000-000000000001?rev=01958d27-59d0-7000-8000-000000000002&x_view=split#line=42",
+      "expected": {
+        "namespace": "local",
+        "targetKind": "capsuleId",
+        "capsuleId": "01958d27-59d0-7000-8000-000000000001",
+        "nodeId": null,
+        "rev": "01958d27-59d0-7000-8000-000000000002",
+        "lens": null,
+        "budget": null,
+        "byteBudget": null,
+        "fragment": "line=42"
+      }
+    },
+    {
+      "name": "local-alias-node-path-canonicalizes-with-namespace",
+      "input": "ctx://cedar.glass.orbit/nodes/node_42.a",
+      "canonical": "ctx://local/cedar.glass.orbit/nodes/node_42.a",
+      "expected": {
+        "namespace": "local",
+        "targetKind": "alias",
+        "alias": "cedar.glass.orbit",
+        "nodeId": "node_42.a",
+        "rev": null,
+        "lens": null,
+        "budget": null,
+        "byteBudget": null,
+        "fragment": null
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "wrong-scheme",
+      "input": "https://cedar.glass.orbit",
+      "expectedError": "URI_INVALID_SYNTAX"
+    },
+    {
+      "name": "authority-at-sign-legacy-revision",
+      "input": "ctx://cedar.glass.orbit@12",
+      "expectedError": "URI_FORBIDDEN_COMPONENT"
+    },
+    {
+      "name": "userinfo-credentials",
+      "input": "ctx://user:pass@cedar.glass.orbit",
+      "expectedError": "URI_FORBIDDEN_COMPONENT"
+    },
+    {
+      "name": "port-number-forbidden",
+      "input": "ctx://local:8080/cedar.glass.orbit",
+      "expectedError": "URI_FORBIDDEN_COMPONENT"
+    },
+    {
+      "name": "two-label-authority-rejected",
+      "input": "ctx://cedar.glass",
+      "expectedError": "URI_INVALID_AUTHORITY"
+    },
+    {
+      "name": "four-label-authority-rejected",
+      "input": "ctx://cedar.glass.orbit.extra",
+      "expectedError": "URI_INVALID_AUTHORITY"
+    },
+    {
+      "name": "empty-authority-rejected",
+      "input": "ctx:///cedar.glass.orbit",
+      "expectedError": "URI_INVALID_AUTHORITY"
+    },
+    {
+      "name": "path-traversal-dotdot",
+      "input": "ctx://local/id/01958d27-59d0-7000-8000-000000000001/nodes/..",
+      "expectedError": "URI_PATH_TRAVERSAL"
+    },
+    {
+      "name": "path-traversal-intermediate",
+      "input": "ctx://local/cedar.glass.orbit/../other.word.pair",
+      "expectedError": "URI_PATH_TRAVERSAL"
+    },
+    {
+      "name": "encoded-slash-ambiguous",
+      "input": "ctx://local/id/01958d27-59d0-7000-8000-000000000001/nodes/n1%2fn2",
+      "expectedError": "URI_AMBIGUOUS_ENCODING"
+    },
+    {
+      "name": "encoded-backslash-ambiguous",
+      "input": "ctx://local/id/01958d27-59d0-7000-8000-000000000001/nodes/n1%5cn2",
+      "expectedError": "URI_AMBIGUOUS_ENCODING"
+    },
+    {
+      "name": "encoded-null-byte",
+      "input": "ctx://local/cedar.glass.orbit?lens=compact%00",
+      "expectedError": "URI_AMBIGUOUS_ENCODING"
+    },
+    {
+      "name": "over-encoded-unreserved",
+      "input": "ctx://local/cedar.glass.orbit?lens=%63ompact",
+      "expectedError": "URI_AMBIGUOUS_ENCODING"
+    },
+    {
+      "name": "duplicate-query-param",
+      "input": "ctx://local/cedar.glass.orbit?budget=100&budget=200",
+      "expectedError": "URI_DUPLICATE_PARAM"
+    },
+    {
+      "name": "security-critical-sec-prefix",
+      "input": "ctx://local/cedar.glass.orbit?sec_bypass=true",
+      "expectedError": "URI_FORBIDDEN_SECURITY_PARAM"
+    },
+    {
+      "name": "security-critical-req-prefix",
+      "input": "ctx://local/cedar.glass.orbit?req_decrypt=1",
+      "expectedError": "URI_FORBIDDEN_SECURITY_PARAM"
+    },
+    {
+      "name": "security-critical-grant-param",
+      "input": "ctx://local/cedar.glass.orbit?grant=admin",
+      "expectedError": "URI_FORBIDDEN_SECURITY_PARAM"
+    },
+    {
+      "name": "security-critical-token-param",
+      "input": "ctx://local/cedar.glass.orbit?token=abc123",
+      "expectedError": "URI_FORBIDDEN_SECURITY_PARAM"
+    },
+    {
+      "name": "unknown-unprefixed-param",
+      "input": "ctx://local/cedar.glass.orbit?foo=bar",
+      "expectedError": "URI_UNKNOWN_PARAM"
+    },
+    {
+      "name": "invalid-rev-not-uuid",
+      "input": "ctx://local/cedar.glass.orbit?rev=12",
+      "expectedError": "URI_INVALID_SYNTAX"
+    },
+    {
+      "name": "invalid-budget-zero",
+      "input": "ctx://local/cedar.glass.orbit?budget=0",
+      "expectedError": "URI_INVALID_SYNTAX"
+    },
+    {
+      "name": "backslash-in-path",
+      "input": "ctx://local/cedar.glass.orbit\\nodes\\n1",
+      "expectedError": "URI_INVALID_PATH"
+    },
+    {
+      "name": "namespace-missing-target",
+      "input": "ctx://local",
+      "expectedError": "URI_INVALID_PATH"
+    },
+    {
+      "name": "invalid-capsule-uuid",
+      "input": "ctx://local/id/not-a-uuid/nodes/n1",
+      "expectedError": "URI_INVALID_PATH"
+    }
+  ]
+}

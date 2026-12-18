@@ -1,0 +1,23 @@
+# Build outputs
+/target/
+**/node_modules/
+**/dist/
+**/*.tsbuildinfo
+
+# Local secrets, vaults, and test runs
+*.ctxvault
+*.ctxpack
+*.ctxbackup
+*.sqlite*
+*.db*
+.env
+.env.*
+/tmp/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.vscode/settings.json

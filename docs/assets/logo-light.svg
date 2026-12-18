@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 284 72" role="img" aria-label="ctx">
+  <!-- Mark: three capsule nodes, horizontal bus rail, two scoped projections. -->
+  <g fill="#ff5b35">
+    <rect x="0" y="12" width="26" height="18"/>
+    <rect x="33" y="12" width="26" height="18"/>
+    <rect x="66" y="12" width="26" height="18"/>
+    <rect x="0" y="37" width="92" height="10"/>
+    <rect x="0" y="54" width="42" height="18"/>
+    <rect x="50" y="54" width="42" height="18"/>
+  </g>
+  <!-- Wordmark "ctx", drawn from square strokes 14 units wide (x-height 48, baseline 72). -->
+  <g fill="#111111" transform="translate(124 0)">
+    <!-- c -->
+    <rect x="0" y="24" width="14" height="48"/>
+    <rect x="0" y="24" width="40" height="14"/>
+    <rect x="0" y="58" width="40" height="14"/>
+    <!-- t -->
+    <rect x="60" y="4" width="14" height="68"/>
+    <rect x="50" y="24" width="34" height="14"/>
+    <!-- x -->
+    <polygon points="94,24 111,24 142,72 125,72"/>
+    <polygon points="125,24 142,24 111,72 94,72"/>
+  </g>
+</svg>

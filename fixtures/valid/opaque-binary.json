@@ -1,0 +1,67 @@
+{
+  "version": "1.0",
+  "id": "01958d27-59d0-7000-8000-000000000200",
+  "revision": "01958d27-59d0-7000-8000-000000000202",
+  "parents": ["01958d27-59d0-7000-8000-000000000201"],
+  "futureTopLevelHint": {
+    "preserved": true,
+    "count": 42
+  },
+  "nodes": [
+    {
+      "id": "cad-blob-1",
+      "mediaType": "application/x-acme-cad+bin",
+      "payload": {
+        "base64": "AAEC/39/gP4BAgME"
+      },
+      "origin": {
+        "actor": "local:acme-cad-app",
+        "observedAt": "2026-12-17T10:00:00Z",
+        "authenticated": true,
+        "captureKind": "verbatim",
+        "vendorOriginTag": "build-991"
+      },
+      "schemaUri": "https://schemas.acme.invalid/cad/v2/layer.schema.json",
+      "extensions": {
+        "com.acme.cad.v2": {
+          "layerIndex": 3,
+          "toleranceMm": 0.025,
+          "tags": ["structural", "rev-b"]
+        }
+      },
+      "unknownNodeField": ["keep", "me", 123]
+    },
+    {
+      "id": "note-1",
+      "mediaType": "text/plain; charset=utf-8",
+      "payload": {
+        "base64": "UmV2aWV3ZWQgbGF5ZXIgYWxpZ25tZW50IHdpdGggdGhlIHRlYW0u"
+      },
+      "origin": {
+        "actor": "local:generic-editor",
+        "observedAt": "2026-12-17T10:05:00Z",
+        "authenticated": true,
+        "captureKind": "verbatim"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "note-1",
+      "relation": "com.acme.cad:annotates-layer",
+      "target": "cad-blob-1",
+      "extensions": {
+        "com.acme.cad.v2": {
+          "pin": [12, 34]
+        }
+      },
+      "unknownEdgeFlag": "preserve"
+    }
+  ],
+  "extensions": {
+    "org.example.palette": {
+      "index": 3
+    }
+  }
+}

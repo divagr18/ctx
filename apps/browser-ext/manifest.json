@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Universal Context Bus (CTX)",
+  "version": "0.1.0",
+  "description": "Explicitly capture browser selections/excerpts and insert previewed capsules into editors.",
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "action": {
+    "default_title": "Capture or Insert CTX Capsule",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}

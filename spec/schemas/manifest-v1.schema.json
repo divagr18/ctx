@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ctx.protocol.local/schemas/manifest-v1.schema.json",
+  "title": "CTX Exchange Manifest v1.0",
+  "type": "object",
+  "required": ["version", "id", "revision", "parents", "nodes", "edges"],
+  "additionalProperties": true,
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "revision": {
+      "$ref": "#/$defs/uuid"
+    },
+    "parents": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/uuid"
+      }
+    },
+    "requiredFeatures": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edge"
+      }
+    },
+    "tombstones": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/tombstone"
+      }
+    },
+    "detachedSources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/detachedSource"
+      }
+    },
+    "derivedRepresentations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/derivedRepresentation"
+      }
+    },
+    "extensions": {
+      "$ref": "#/$defs/extensions"
+    }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "safeId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$",
+      "not": {
+        "enum": [".", ".."]
+      }
+    },
+    "sha256Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "mediaType": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+(\\s*;\\s*[a-zA-Z0-9!#$&^_.+-]+=[^;]+)*$"
+    },
+    "extensions": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-zA-Z0-9._:-]{1,128}$"
+      },
+      "additionalProperties": true
+    },
+    "origin": {
+      "type": "object",
+      "required": ["actor", "observedAt"],
+      "additionalProperties": true,
+      "properties": {
+        "actor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "authenticated": {
+          "type": "boolean"
+        },
+        "captureKind": {
+          "enum": ["verbatim", "excerpt", "derived"]
+        },
+        "importedFrom": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "payload": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["base64"],
+          "additionalProperties": false,
+          "properties": {
+            "base64": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["objectId", "digest", "size"],
+          "additionalProperties": false,
+          "properties": {
+            "objectId": { "$ref": "#/$defs/safeId" },
+            "digest": { "$ref": "#/$defs/sha256Digest" },
+            "size": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["externalRef"],
+          "additionalProperties": false,
+          "properties": {
+            "externalRef": {
+              "type": "object",
+              "required": ["uri", "resolved"],
+              "additionalProperties": true,
+              "properties": {
+                "uri": { "type": "string", "minLength": 1, "maxLength": 2048 },
+                "resolved": { "const": false },
+                "mediaType": { "$ref": "#/$defs/mediaType" },
+                "digest": { "$ref": "#/$defs/sha256Digest" },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "node": {
+      "type": "object",
+      "required": ["id", "mediaType", "payload", "origin"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "$ref": "#/$defs/safeId" },
+        "mediaType": { "$ref": "#/$defs/mediaType" },
+        "payload": { "$ref": "#/$defs/payload" },
+        "origin": { "$ref": "#/$defs/origin" },
+        "schemaUri": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["id", "source", "relation", "target"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "$ref": "#/$defs/safeId" },
+        "source": { "$ref": "#/$defs/safeId" },
+        "relation": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "target": { "$ref": "#/$defs/safeId" },
+        "origin": { "$ref": "#/$defs/origin" },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "tombstone": {
+      "type": "object",
+      "required": ["id", "kind", "deletedAt", "actor"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "$ref": "#/$defs/safeId" },
+        "kind": { "enum": ["node", "edge"] },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "actor": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "detachedSource": {
+      "type": "object",
+      "required": ["id", "uri", "resolved"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "$ref": "#/$defs/safeId" },
+        "uri": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "resolved": { "const": false },
+        "mediaType": { "$ref": "#/$defs/mediaType" },
+        "digest": { "$ref": "#/$defs/sha256Digest" },
+        "size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "capturedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "derivedRepresentation": {
+      "type": "object",
+      "required": ["id", "sourceRevision", "inputNodeIds", "transform", "transformVersion", "outputNodeId"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "$ref": "#/$defs/safeId" },
+        "sourceRevision": { "$ref": "#/$defs/uuid" },
+        "inputNodeIds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/safeId" }
+        },
+        "transform": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "transformVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "outputNodeId": { "$ref": "#/$defs/safeId" },
+        "stale": { "type": "boolean" }
+      }
+    }
+  }
+}

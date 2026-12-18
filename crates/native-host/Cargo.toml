@@ -1,0 +1,27 @@
+[package]
+name = "ctx-native-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ctx-native-host"
+path = "src/main.rs"
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+ctx-policy.workspace = true
+ctx-projection.workspace = true
+ctx-protocol.workspace = true
+ctx-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

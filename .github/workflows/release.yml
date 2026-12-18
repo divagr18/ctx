@@ -1,0 +1,127 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f
+        with:
+          toolchain: "1.87.0"
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build release binaries
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            cargo build --locked --profile dist --target ${{ matrix.target }} -p ctx-cli -p ctx-daemon -p ctx-mcp -p ctx-native-host
+          else
+            cargo build --locked --profile dist --target ${{ matrix.target }} -p ctx-cli -p ctx-mcp -p ctx-native-host
+          fi
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          bin="$PWD/target/${{ matrix.target }}/dist/ctx"
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          "$bin" --version
+          vault="$RUNNER_TEMP/ctx-smoke"
+          uri=$(CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="ci-smoke-pass" CTX_TEST_FAST_KDF=1 "$bin" create --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.uri)")
+          printf 'hello' | CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="ci-smoke-pass" CTX_TEST_FAST_KDF=1 "$bin" add "$uri" --stdin --node-id n1
+          CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="ci-smoke-pass" CTX_TEST_FAST_KDF=1 "$bin" health
+
+      - name: Package
+        shell: bash
+        run: |
+          name="ctx-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          cp tools/export-reader/read-ctxpack.mjs "dist/$name/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            for b in ctx.exe ctx-daemon.exe ctx-mcp.exe ctx-native-host.exe; do
+              cp "target/${{ matrix.target }}/dist/$b" "dist/$name/"
+            done
+            asset="$name.zip"
+            (cd dist && 7z a -tzip -bso0 "$asset" "$name")
+          else
+            for b in ctx ctx-mcp ctx-native-host; do
+              cp "target/${{ matrix.target }}/dist/$b" "dist/$name/"
+            done
+            asset="$name.tar.gz"
+            tar -C dist -czf "dist/$asset" "$name"
+          fi
+          (cd dist && sha256sum "$asset" > "$asset.sha256" && cat "$asset.sha256")
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check tag matches Cargo.toml
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"; exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and release notes
+        run: |
+          (cd dist && sha256sum *.zip *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          awk -v v="${GITHUB_REF_NAME#v}" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            /^## / && on { exit }
+            on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}"; exit 1; }
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: dist/*
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag \
+            --title "ctx $GITHUB_REF_NAME" --notes-file notes.md

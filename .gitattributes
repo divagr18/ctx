@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.ctxpack binary
+*.ctxbackup binary
+*.png binary
+*.gif binary
+*.bin binary

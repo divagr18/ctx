@@ -1,0 +1,38 @@
+{
+  "version": "1.0",
+  "id": "01958d27-59d0-7000-8000-000000000600",
+  "revision": "01958d27-59d0-7000-8000-000000000601",
+  "parents": [],
+  "nodes": [
+    {
+      "id": "claim-a",
+      "mediaType": "text/plain",
+      "payload": { "base64": "QmVuY2htYXJrIEEgc2hvd3MgMTJtcw==" },
+      "origin": { "actor": "local:research-note", "observedAt": "2026-12-17T13:00:00Z" },
+      "extensions": {
+        "ctx.profile.research.v1": { "kind": "source-claim", "citation": "Bench-2026-A" },
+        "ctx.profile.debug.v1": { "kind": "observation", "component": "pipe-ipc" }
+      }
+    },
+    {
+      "id": "claim-b",
+      "mediaType": "text/plain",
+      "payload": { "base64": "QmVuY2htYXJrIEIgc2hvd3MgNDVtcw==" },
+      "origin": { "actor": "local:research-note", "observedAt": "2026-12-17T13:01:00Z" },
+      "extensions": {
+        "ctx.profile.research.v1": { "kind": "source-claim", "citation": "Bench-2026-B" }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "contradict-1",
+      "source": "claim-a",
+      "relation": "contradicts",
+      "target": "claim-b",
+      "extensions": {
+        "ctx.profile.research.v1": { "unresolved": true }
+      }
+    }
+  ]
+}

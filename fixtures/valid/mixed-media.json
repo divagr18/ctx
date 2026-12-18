@@ -1,0 +1,95 @@
+{
+  "version": "1.0",
+  "id": "01958d27-59d0-7000-8000-000000000400",
+  "revision": "01958d27-59d0-7000-8000-000000000402",
+  "parents": ["01958d27-59d0-7000-8000-000000000401"],
+  "nodes": [
+    {
+      "id": "excerpt-1",
+      "mediaType": "text/markdown",
+      "payload": { "base64": "IyBTZWxlY3RlZCBTbmlwcGV0Cg==" },
+      "origin": {
+        "actor": "browser:chromium-native-host",
+        "observedAt": "2026-12-17T11:00:00Z",
+        "authenticated": true,
+        "captureKind": "excerpt"
+      }
+    },
+    {
+      "id": "img-1",
+      "mediaType": "image/png",
+      "payload": {
+        "objectId": "obj-png-001",
+        "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0
+      },
+      "origin": {
+        "actor": "local:cli",
+        "observedAt": "2026-12-17T11:01:00Z",
+        "authenticated": true,
+        "captureKind": "verbatim"
+      }
+    },
+    {
+      "id": "ext-1",
+      "mediaType": "application/pdf",
+      "payload": {
+        "externalRef": {
+          "uri": "https://example.invalid/papers/synthetic-2026.pdf",
+          "resolved": false,
+          "mediaType": "application/pdf",
+          "size": 1048576
+        }
+      },
+      "origin": {
+        "actor": "local:importer",
+        "observedAt": "2026-12-17T11:02:00Z",
+        "authenticated": false,
+        "importedFrom": "bundle:01958d27-59d0-7000-8000-000000000499"
+      }
+    },
+    {
+      "id": "summary-1",
+      "mediaType": "text/plain",
+      "payload": { "base64": "Q29tcGFjdCBzdW1tYXJ5Lg==" },
+      "origin": {
+        "actor": "local:projection",
+        "observedAt": "2026-12-17T11:03:00Z",
+        "authenticated": true,
+        "captureKind": "derived"
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "excerpt-1", "relation": "references", "target": "img-1" },
+    { "id": "e2", "source": "excerpt-1", "relation": "cites", "target": "ext-1" }
+  ],
+  "tombstones": [
+    {
+      "id": "old-draft-0",
+      "kind": "node",
+      "deletedAt": "2026-12-17T10:59:00Z",
+      "actor": "local:cli"
+    }
+  ],
+  "detachedSources": [
+    {
+      "id": "src-web-1",
+      "uri": "https://example.invalid/articles/demo",
+      "resolved": false,
+      "mediaType": "text/html",
+      "capturedAt": "2026-12-17T11:00:00Z"
+    }
+  ],
+  "derivedRepresentations": [
+    {
+      "id": "drv-1",
+      "sourceRevision": "01958d27-59d0-7000-8000-000000000401",
+      "inputNodeIds": ["excerpt-1"],
+      "transform": "ctx.builtin.summary",
+      "transformVersion": "1.0.0",
+      "outputNodeId": "summary-1",
+      "stale": false
+    }
+  ]
+}

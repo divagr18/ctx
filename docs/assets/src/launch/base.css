@@ -1,0 +1,62 @@
+/* ctx launch promo base. Tokens match the dark architectural grid aesthetic.
+   Every card is a fixed-size .stage; per-layout CSS lives in cards.mjs. */
+
+:root {
+  --bg: #080808;
+  --panel: #0b0b0b;
+  --panel-2: #131313;
+  --line: #292929;
+  --line-2: #303030;
+  --ink: #f3f1ee;
+  --bright: #e6e3dd;
+  --muted: #999;
+  --muted-2: #818181;
+  --accent: #ff5b35;
+  --display: 'Space Grotesk', sans-serif;
+  --sans: 'Inter', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--bg); }
+body {
+  color: var(--ink);
+  font-family: var(--sans);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.stage { position: relative; overflow: hidden; background: var(--bg); }
+
+.brand {
+  display: flex; align-items: center;
+  font-family: var(--display); font-weight: 650; letter-spacing: -0.0577em;
+  line-height: 1; color: var(--ink); white-space: nowrap;
+}
+.brand svg { width: 1.15em; height: 1.15em; margin-right: .346em; flex: none; }
+
+.mark { display: block; }
+.mark rect, .mark path { fill: var(--accent); }
+
+.dots {
+  position: absolute; inset: 0;
+  background-image: radial-gradient(#444 var(--dot-r, 1.6px), transparent calc(var(--dot-r, 1.6px) + .4px));
+  background-size: var(--dot-p, 16px) var(--dot-p, 16px);
+  -webkit-mask-image: var(--dot-mask, linear-gradient(90deg, transparent 45%, #000));
+  mask-image: var(--dot-mask, linear-gradient(90deg, transparent 45%, #000));
+}
+
+.code { border: 1px solid var(--line-2); background: var(--panel); display: flex; flex-direction: column; }
+.code-top { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #272727; font-family: var(--mono); color: #9b9b9b; }
+.code-top > span { display: flex; align-items: center; }
+.code-ts { background: #292929; color: #ddd; line-height: 1; }
+.code pre { font-family: var(--mono); color: #c8c8c8; margin: 0; }
+.code-line { display: flex; white-space: pre; }
+.code-ln { color: #444; text-align: right; flex: none; }
+.c-keyword { color: #bbabdf; } .c-string { color: #dfb49b; } .c-accent { color: #ff7959; } .c-comment { color: #6e6c68; }
+
+.cross { position: absolute; font-family: var(--mono); color: #505050; line-height: 1; }
+
+canvas.art { position: absolute; left: 0; top: 0; display: block; }

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" role="img" aria-label="ctx">
+  <!-- App icon / favicon: the context bus mark in ink on a vermilion square. -->
+  <rect width="40" height="40" fill="#ff5b35"/>
+  <g fill="#080808">
+    <rect x="8" y="9" width="7" height="6"/>
+    <rect x="16.5" y="9" width="7" height="6"/>
+    <rect x="25" y="9" width="7" height="6"/>
+    <rect x="8" y="17.5" width="24" height="4"/>
+    <rect x="8" y="24" width="11" height="7"/>
+    <rect x="21" y="24" width="11" height="7"/>
+  </g>
+</svg>

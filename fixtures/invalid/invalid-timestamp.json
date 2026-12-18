@@ -1,0 +1,15 @@
+{
+  "version": "1.0",
+  "id": "01958d27-59d0-7000-8000-000000000920",
+  "revision": "01958d27-59d0-7000-8000-000000000921",
+  "parents": [],
+  "nodes": [
+    {
+      "id": "n1",
+      "mediaType": "text/plain",
+      "payload": { "base64": "QQ==" },
+      "origin": { "actor": "local:cli", "observedAt": "yesterday afternoon" }
+    }
+  ],
+  "edges": []
+}
