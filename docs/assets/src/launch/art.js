@@ -270,7 +270,7 @@
     const { W, H, k = 1 } = o;
     const ctx = setup(canvas, W, H, k);
     ctx.setTransform(k, 0, 0, k, 0, 0);
-    ctx.fillStyle = '#080808';
+    ctx.fillStyle = o.bg ?? '#080808';
     ctx.fillRect(0, 0, W, H);
     const RINGS = o.rings ?? 96, SEGMENTS = o.segments ?? 26;
     const angle = o.angle ?? 0.3, clock = o.clock ?? 0;
@@ -291,7 +291,7 @@
     }
     pts.sort((a, b) => a.z - b.z);
     for (const p of pts) {
-      const grey = 65 + (p.z + 1.4) * 55;
+      const grey = o.light ? 212 - (p.z + 1.4) * 65 : 65 + (p.z + 1.4) * 55;
       const r = Math.round(grey + (ORANGE[0] - grey) * p.heat);
       const g = Math.round(grey + (ORANGE[1] - grey) * p.heat);
       const b = Math.round(grey + (ORANGE[2] - grey) * p.heat);

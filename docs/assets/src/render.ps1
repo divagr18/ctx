@@ -20,6 +20,6 @@ function Render-Asset($htmlFile, $outFile, $size, $query) {
 
 node (Join-Path $here 'launch\render.mjs') banner-
 foreach ($theme in 'dark', 'light') {
-    Render-Asset 'compare.html' "context-compare-$theme.png" '1280,470' "?theme=$theme"
+    Render-Asset 'compare.html' "context-compare-$theme.png" '1280,300' "?theme=$theme"
 }
 Render-Asset 'terminal.html' 'demo-terminal.png' '1280,640' ''

@@ -1,0 +1,39 @@
+# Homebrew formula template for divagr18/tap/ctx (Phase 5.2).
+# Generated from the exact version-pinned release-manifest.json checksums.
+class Ctx < Formula
+  desc "Three words to move all your context anywhere and everywhere, securely"
+  homepage "https://github.com/divagr18/ctx"
+  version "{{VERSION}}"
+  license any_of: ["MIT", "Apache-2.0"]
+
+  on_macos do
+    if Hardware::CPU.arm?
+      url "{{MACOS_ARM64_URL}}"
+      sha256 "{{MACOS_ARM64_SHA256}}"
+    else
+      url "{{MACOS_X64_URL}}"
+      sha256 "{{MACOS_X64_SHA256}}"
+    end
+  end
+
+  on_linux do
+    if Hardware::CPU.arm?
+      url "{{LINUX_ARM64_URL}}"
+      sha256 "{{LINUX_ARM64_SHA256}}"
+    else
+      url "{{LINUX_X64_URL}}"
+      sha256 "{{LINUX_X64_SHA256}}"
+    end
+  end
+
+  def install
+    bin.install "ctx"
+    bin.install "ctx-mcp" if File.exist?("ctx-mcp")
+    bin.install "ctx-native-host" if File.exist?("ctx-native-host")
+    pkgshare.install "read-ctxpack.mjs" if File.exist?("read-ctxpack.mjs")
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/ctx --version")
+  end
+end

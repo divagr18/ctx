@@ -19,8 +19,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-pc-windows-msvc, os: windows-latest }
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, native_smoke: true }
+          - { target: aarch64-pc-windows-msvc, os: windows-latest, native_smoke: false }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, native_smoke: true }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, native_smoke: true }
+          - { target: aarch64-apple-darwin, os: macos-14, native_smoke: true }
+          - { target: x86_64-apple-darwin, os: macos-14, native_smoke: false }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,47 +38,65 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Build release binaries
+      - name: Build customer and operator binaries
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            cargo build --locked --profile dist --target ${{ matrix.target }} -p ctx-cli -p ctx-daemon -p ctx-mcp -p ctx-native-host
+            cargo build --locked --profile dist --target ${{ matrix.target }} \
+              -p ctx-cli -p ctx-daemon -p ctx-mcp -p ctx-native-host -p ctx-transfer --bins
           else
-            cargo build --locked --profile dist --target ${{ matrix.target }} -p ctx-cli -p ctx-mcp -p ctx-native-host
+            cargo build --locked --profile dist --target ${{ matrix.target }} \
+              -p ctx-cli -p ctx-mcp -p ctx-native-host -p ctx-transfer --bins
           fi
 
-      - name: Smoke test
+      - name: Native smoke test (isolated clean profile)
+        if: ${{ matrix.native_smoke }}
         shell: bash
         run: |
           bin="$PWD/target/${{ matrix.target }}/dist/ctx"
           [ -f "$bin.exe" ] && bin="$bin.exe"
           "$bin" --version
-          vault="$RUNNER_TEMP/ctx-smoke"
-          uri=$(CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="ci-smoke-pass" CTX_TEST_FAST_KDF=1 "$bin" create --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.uri)")
-          printf 'hello' | CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="ci-smoke-pass" CTX_TEST_FAST_KDF=1 "$bin" add "$uri" --stdin --node-id n1
-          CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="ci-smoke-pass" CTX_TEST_FAST_KDF=1 "$bin" health
+          vault="$RUNNER_TEMP/ctx-smoke-${{ matrix.target }}"
+          pass="ci-smoke-canary-9981"
+          help_out=$(CTX_VAULT_PASSPHRASE="$pass" "$bin" --help)
+          if echo "$help_out" | grep -q "$pass"; then
+            echo "ERROR: passphrase leaked in --help output"; exit 1
+          fi
+          alias=$(CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="$pass" CTX_TEST_FAST_KDF=1 "$bin" text "smoke check" --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.alias)")
+          printf 'piped line' | CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="$pass" CTX_TEST_FAST_KDF=1 "$bin" add
+          CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="$pass" CTX_TEST_FAST_KDF=1 "$bin" "$alias"
+          CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="$pass" CTX_TEST_FAST_KDF=1 "$bin" health
+          CTX_VAULT_DIR="$vault" CTX_VAULT_PASSPHRASE="$pass" CTX_TEST_FAST_KDF=1 "$bin" doctor --json
 
-      - name: Package
+      - name: Package customer and operator archives
         shell: bash
         run: |
-          name="ctx-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
-          cp tools/export-reader/read-ctxpack.mjs "dist/$name/"
+          cust="ctx-${{ matrix.target }}"
+          oper="ctx-share-server-${{ matrix.target }}"
+          mkdir -p "dist/$cust" "dist/$oper/deploy/sharing"
+          cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$cust/"
+          cp tools/export-reader/read-ctxpack.mjs "dist/$cust/"
+          cp LICENSE-MIT LICENSE-APACHE deploy/sharing/README.md deploy/sharing/Dockerfile deploy/sharing/docker-compose.yml deploy/sharing/prometheus-alerts.yml "dist/$oper/deploy/sharing/"
+
           if [ "$RUNNER_OS" = Windows ]; then
             for b in ctx.exe ctx-daemon.exe ctx-mcp.exe ctx-native-host.exe; do
-              cp "target/${{ matrix.target }}/dist/$b" "dist/$name/"
+              cp "target/${{ matrix.target }}/dist/$b" "dist/$cust/"
             done
-            asset="$name.zip"
-            (cd dist && 7z a -tzip -bso0 "$asset" "$name")
+            cp "target/${{ matrix.target }}/dist/ctx-share-server.exe" "dist/$oper/"
+            (cd dist && 7z a -tzip -bso0 "$cust.zip" "$cust" && 7z a -tzip -bso0 "$oper.zip" "$oper")
+            (cd dist && sha256sum "$cust.zip" > "$cust.zip.sha256" && sha256sum "$oper.zip" > "$oper.zip.sha256")
           else
             for b in ctx ctx-mcp ctx-native-host; do
-              cp "target/${{ matrix.target }}/dist/$b" "dist/$name/"
+              cp "target/${{ matrix.target }}/dist/$b" "dist/$cust/"
+              chmod 0755 "dist/$cust/$b"
             done
-            asset="$name.tar.gz"
-            tar -C dist -czf "dist/$asset" "$name"
+            cp "target/${{ matrix.target }}/dist/ctx-share-server" "dist/$oper/"
+            chmod 0755 "dist/$oper/ctx-share-server"
+            tar -C dist -czf "dist/$cust.tar.gz" "$cust"
+            tar -C dist -czf "dist/$oper.tar.gz" "$oper"
+            (cd dist && sha256sum "$cust.tar.gz" > "$cust.tar.gz.sha256" && sha256sum "$oper.tar.gz" > "$oper.tar.gz.sha256")
           fi
-          (cd dist && sha256sum "$asset" > "$asset.sha256" && cat "$asset.sha256")
+          node packaging/release-verify.mjs --target "${{ matrix.target }}" --out "dist/sbom-${{ matrix.target }}.json" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -83,6 +105,7 @@ jobs:
             dist/*.zip
             dist/*.tar.gz
             dist/*.sha256
+            dist/sbom-*.json
           if-no-files-found: error
 
   release:
@@ -97,6 +120,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Check tag matches Cargo.toml
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
@@ -107,14 +133,21 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Checksums and release notes
+      - name: Generate version-pinned release manifest, checksums, and release notes
         run: |
-          (cd dist && sha256sum *.zip *.tar.gz > SHA256SUMS && cat SHA256SUMS)
-          awk -v v="${GITHUB_REF_NAME#v}" '
+          version="${GITHUB_REF_NAME#v}"
+          node packaging/generate-manifest.mjs \
+            --dist dist \
+            --out dist/release-manifest.json \
+            --version "$version" \
+            --rev "$GITHUB_SHA" \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          (cd dist && sha256sum *.zip *.tar.gz release-manifest.json > SHA256SUMS && cat SHA256SUMS)
+          awk -v v="$version" '
             index($0, "## [" v "]") == 1 { on = 1; next }
             /^## / && on { exit }
             on' CHANGELOG.md > notes.md
-          test -s notes.md || { echo "CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}"; exit 1; }
+          test -s notes.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: ${{ !github.event.repository.private }}
         with:

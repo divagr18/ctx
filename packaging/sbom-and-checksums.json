@@ -1,23 +1,23 @@
 {
-  "generatedAt": "2026-12-18T07:48:14.894Z",
+  "generatedAt": "2026-12-18T08:55:59.991Z",
   "protocolVersion": "1.0",
-  "dependencyCount": 209,
+  "dependencyCount": 210,
   "binaries": [
     {
       "file": "target/release/ctx.exe",
-      "sha256": "c0834b0d06f95b0b5eac700eb7b30ea12439ac31f1620d449f15017335cfb91b"
+      "sha256": "dd3db64670aa3330776511bf33ef8741543c13b4e45e8395efc6a8110ab4b851"
     },
     {
       "file": "target/release/ctx-daemon.exe",
-      "sha256": "cd8158aeb529430451832db24d61e5cf5f26766cc3f5731710013991fdf7f30f"
+      "sha256": "23439c02ef8f37531013e5419c7086cc4fa76c7101fdc4cd9ab365b4c574cd32"
     },
     {
       "file": "target/release/ctx-mcp.exe",
-      "sha256": "a1d9e0d013d1d5ff7d378c88f47b50ee6d1a3be2676307381629966bfadb62c8"
+      "sha256": "7e64b48f4411a213e8a99044c7355352f4a786257f6df5fe89ade75242391f26"
     },
     {
       "file": "target/release/ctx-native-host.exe",
-      "sha256": "ee32609b1b0022d68483aca5ee6130c6bc77ca7bd2166b58a1a3f3a196e284ab"
+      "sha256": "5e195470f666e0eeef2ed7c57806ad32b36a562cfec2b449d8efd4d9e0b0b9a1"
     },
     {
       "file": "target/release/ctx-conformance-rs.exe",
@@ -848,6 +848,11 @@
     {
       "name": "unicode-ident",
       "version": "1.0.27",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "unicode-width",
+      "version": "0.2.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {

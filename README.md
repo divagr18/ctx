@@ -1,11 +1,11 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
-    <img alt="ctx: three words to carry your context anywhere" src="docs/assets/banner-light.png" width="100%">
+    <img alt="Save a checkout note and trace.log, then recall them with ctx cedar.glass.orbit" src="docs/assets/banner-light.png" width="100%">
   </picture>
 </p>
 
-<p align="center"><b>Three words to move all your context anywhere and everywhere, securely.</b></p>
+<p align="center"><b>Save notes, files and diffs together. Recall them by name.</b></p>
 
 <p align="center">
   <a href="https://github.com/divagr18/ctx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/divagr18/ctx/actions/workflows/ci.yml/badge.svg"></a>
@@ -27,35 +27,33 @@
 
 ## Quick start
 
-```powershell
-# Save anything.
-ctx "Investigating a bug" trace.log screenshot.png
+Works right after install with no account, no cloud setup, and no pre-existing files:
 
+```powershell
+# 1. Save a note locally.
+ctx "Checkout latency jumped after deploy"
 # ✓ cedar.glass.orbit
 
-# Add anything.
-git diff | ctx add
+# 2. Recall it by those three words.
+ctx cedar.glass.orbit
 
-# Take it anywhere.
+# 3. Append piped output or any file to the active context.
+git diff | ctx add
+ctx add .\trace.log .\screenshot.png
+
+# 4. Copy privacy-filtered Markdown (secrets & paths auto-redacted).
 ctx copy
 ```
 
-That is the entire product.
-
-Give `ctx` a note, a file, a screenshot, a directory, a URL, or piped output. It saves everything
-locally in an encrypted store and hands back a **3-word address** like `cedar.glass.orbit`. Recall
-it anytime by typing those three words, copy it with secrets automatically redacted, share it to
-another machine with a temporary 3-word code, or open it straight inside Claude, Cursor, your
-browser, or your desktop.
+Save notes, files, images, URLs, or piped output together under a **three-word local address** (`cedar.glass.orbit`).
+Use `ctx link` to copy a local `ctx://cedar.glass.orbit` reference, `ctx copy` for a filtered pasteable summary, or `ctx share` to send an encrypted snapshot (4 temporary words online, or 3 words in a local folder).
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/context-compare-dark.png">
-    <img alt="Comparing manual copy-paste across tools against ctx's three-word workflow" src="docs/assets/context-compare-light.png" width="100%">
+    <img alt="Save a note and trace.log together, then type ctx cedar.glass.orbit to recall both" src="docs/assets/context-compare-light.png" width="100%">
   </picture>
 </p>
-
-<p align="center"><sub>Unix-like composability, clipboard-like simplicity, and URL-like portability.</sub></p>
 
 ## Three actions: capture, recall, share
 
@@ -113,8 +111,9 @@ Share a frozen snapshot across networks using a temporary **four-word** PAKE inv
 or shared drive required; both peers stay online until saved):
 
 ```powershell
-# Configure a self-hosted or preview relay (one-time)
-ctx config set rendezvous-url wss://share.yourdomain.example
+# Opt in to the hosted public relay (one-time) or point to your own self-hosted relay
+ctx config use-public-relay
+# Or self-hosted: ctx config set rendezvous-url wss://share.yourdomain.example
 ctx config check
 
 # On sender (use --preview to inspect item count & size locally first)
@@ -140,8 +139,11 @@ codes remains supported offline with zero network traffic. See
 
 ### 4. Discover: just type `ctx`
 
-Running `ctx` with no arguments opens an interactive terminal picker with live search, `Enter` to
-open, `/` to search for a word beginning with a shortcut key, `C` to copy, `L` to copy the `ctx://` link, `A` to quick-add a note, and `?` for help.
+Run **`ctx`** in a terminal and start typing. **Enter** saves your first note and shows its
+three-word address. Later notes go to the context shown at the top. Type **`@`** to attach
+a file, **`/`** to explore commands, or **Ctrl+F** to switch contexts. Try **`/copy`**
+for a filtered preview or **`/share`** to choose a transfer method.
+[Composer shortcuts](docs/guide.md#the-interactive-composer)
 
 <p align="center">
   <img alt="Terminal: ctx capture, recall, add, copy, and share" src="docs/assets/demo-terminal.png" width="100%">
@@ -153,7 +155,7 @@ open, `/` to search for a word beginning with a shortcut key, `C` to copy, `L` t
 
 | Command | Action |
 |---|---|
-| `ctx` | Open interactive terminal picker |
+| `ctx` | Open the interactive Composer |
 | `ctx "anything"` | Capture text |
 | `ctx file.pdf` | Capture a file |
 | `ctx .` | Capture the current directory |
@@ -163,9 +165,15 @@ open, `/` to search for a word beginning with a shortcut key, `C` to copy, `L` t
 | `ctx use <name>` | Switch active context for this project |
 | `ctx copy` | Copy privacy-filtered content to clipboard |
 | `ctx link` | Copy `ctx://<name>` reference to clipboard |
-| `ctx share --internet` / `--link` / `--live` | Live 4-word transfer, offline pickup link, or isolated live room |
+| `ctx paste` | Explicitly capture clipboard text or PNG screenshot |
+| `ctx diff [name]` | Compare revisions without mutating head |
+| `ctx share --internet` / `--link` / `--live` | Live 4-word transfer, offline pickup link, or isolated live room (`--qr` renders a terminal QR) |
 | `ctx receive [code \| link \| qr]` | Receive via hidden prompt, 4-word code, `ctxlink://`, `ctx-qr:v1`, or 3-word folder |
-| `ctx config set / show / check` | Configure share mode, self-hosted relay, and connectivity check |
+| `ctx config set / show / check / use-public-relay` | Configure share mode, hosted or self-hosted relay, and connectivity check |
+| `ctx connect [client]` / `ctx disconnect <client>` | Connect or disconnect Claude Desktop, Cursor, Claude Code, VS Code, Codex, Chrome, or Edge |
+| `ctx doctor` (`--fix`, `--report`, `--online`) | Local installation diagnostics, safe metadata repair, and redacted support report |
+| `ctx update` / `ctx completions <shell>` | Channel-aware upgrade guidance and static shell completions |
+| `ctx migrate-vault` | Safely migrate a legacy working-directory vault |
 | `ctx find "query"` | Search across contexts |
 | `ctx undo` | Undo the last change |
 | `ctx rm <name>` | Move context to trash (`--permanent` to erase) |
@@ -268,7 +276,7 @@ Measured locally on Windows 11 (x64 NVMe SSD, `rustc 1.87.0`, `node v24.11.1`):
 
 | Suite | Result |
 |---|---|
-| Rust workspace (`cargo clippy --all-targets --locked -D warnings`, `cargo test --workspace --locked`) | **53/53** integration & audit regression tests passing, **0 warnings** |
+| Rust workspace (`cargo clippy --all-targets --locked -D warnings`, `cargo test --workspace --locked`) | See the latest CI run for passing tests and lint results |
 | TypeScript & Node suites (`sdk/ts`, `browser-ext`, `mobile-companion`, `export-reader`, `link-receiver`) | **11/11** tests passing |
 | Cross-language conformance (`tests/conformance/run-conformance.mjs`) | **52/52** `Rust <-> TypeScript <-> Rust` checks passing |
 | Storage baseline spike (`tests/spikes/spike_storage_baseline.mjs`, 10,000 capsules) | **< 2 ms** indexed lookups |
@@ -309,7 +317,7 @@ Issues and pull requests are welcome. Before opening a PR, please run `cargo fmt
 
 | Path | What |
 |---|---|
-| `crates/cli` | Everyday `ctx` CLI, smart capture/recall, interactive picker, clipboard copy/link, ephemeral share/receive |
+| `crates/cli` | Everyday `ctx` CLI, smart capture/recall, interactive Composer, clipboard copy/link, ephemeral share/receive |
 | `crates/protocol` | Frozen 3-word `ctx://` URI parser, v1.0 manifest codec, canonical JSON & graph identity |
 | `crates/store` | SQLite WAL + DPAPI/Argon2id keyring, HKDF key separation, AEAD blob vault, `.ctxpack` & `.ctxbackup` |
 | `crates/policy` | Default-deny principal policy engine, grant intersection, content-free audit log, enterprise policy |

@@ -1,0 +1,30 @@
+# WinGet portable package manifest template for divagr18.ctx (Phase 5.2).
+# Generated from the exact version-pinned release-manifest.json checksums.
+PackageIdentifier: divagr18.ctx
+PackageVersion: {{VERSION}}
+PackageLocale: en-US
+Publisher: Divyansh Agrawal
+PublisherUrl: https://github.com/divagr18
+PackageName: ctx
+PackageUrl: https://github.com/divagr18/ctx
+License: MIT OR Apache-2.0
+ShortDescription: Three words to move all your context anywhere and everywhere, securely.
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: ctx-x86_64-pc-windows-msvc\ctx.exe
+        PortableCommandAlias: ctx
+    InstallerUrl: {{WIN_X64_URL}}
+    InstallerSha256: {{WIN_X64_SHA256}}
+  - Architecture: arm64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: ctx-aarch64-pc-windows-msvc\ctx.exe
+        PortableCommandAlias: ctx
+    InstallerUrl: {{WIN_ARM64_URL}}
+    InstallerSha256: {{WIN_ARM64_SHA256}}
+ManifestType: singleton
+ManifestVersion: 1.6.0

@@ -8,13 +8,34 @@ AI agent MCP server (`ctx-mcp`), local daemon (`ctx-daemon`), browser extension,
 
 ## 1. Verify your installation
 
-Open any PowerShell terminal and check that all 4 executables resolve on `PATH`:
+Open a PowerShell terminal and run `ctx --version`, then `ctx`. You can capture and recall
+notes locally without connecting any other tool. Check `ctx health` if you suspect a vault problem.
+The MCP server, daemon and browser host are only needed for their respective integrations.
 
-```powershell
-Get-Command ctx, ctx-daemon, ctx-mcp, ctx-native-host | Select-Object Name, Source
-ctx --version
-ctx health
-```
+### The interactive Composer
+
+Start with a note and press **Enter**. Its new address appears at the top. Keep typing to append to
+that address. Use **Ctrl+N** or `/new` for a separate context. The project selection changes when
+you save the new context. **Ctrl+F** or `/find` opens recent contexts with fuzzy title and alias search.
+
+| Keys or command | Behavior |
+|---|---|
+| `/` on an empty line | Filter commands. Arrows move, Enter selects and Esc goes back. |
+| `@` at a word boundary or `/add` | Filter the current folder, enter subfolders and choose files. Repeat for more attachments. Backspace with an empty note detaches the last file. |
+| Ctrl+J or Alt+Enter | Insert a newline where the terminal supports it. Bracketed pastes stay literal. |
+| `//` or `@@` | Enter a literal leading slash or at sign. |
+| `/copy` and `/link` | Review filtered Markdown before copying, or copy the local address. |
+| `/history`, `/undo`, `/pin` | Browse read-only revisions, confirm undo or toggle pinning. |
+| `/share`, `/share-link`, `/share-live` | Review the original snapshot before starting a transfer. Internet modes require a relay. |
+| `/receive` | Leave the Composer for the CLI's private code prompt. |
+| `/export` | Confirm a portable archive in the current folder. An existing file is never overwritten. |
+| `/doctor`, `/connect`, `/settings` | Check vault integrity, view manual MCP setup, or inspect the saved sharing configuration. |
+| `/theme`, `/help`, `/quit` | Change session accent, see shortcuts or leave. |
+
+Use **Esc** to back out of a menu or leave an empty editor. With a draft, press Esc twice to discard.
+**Ctrl+D** exits, with a second press required to discard a draft. Save a draft before switching
+contexts or sending a snapshot. The sender and receiver use the regular terminal prompts after
+handoff. Run `ctx` again to return. Piped input and `ctx --json` skip the Composer.
 
 By default, `ctx` stores your encrypted vault at `%LOCALAPPDATA%\ctx\vault` using Windows DPAPI.
 To experiment in an isolated sandbox without touching your personal vault, set `$env:CTX_VAULT_DIR`
@@ -25,7 +46,7 @@ To experiment in an isolated sandbox without touching your personal vault, set `
 ## 2. Everyday 2-minute hands-on flow
 
 Copy and paste this into PowerShell to try capture, recall, append, copy (with secret redaction),
-link, share/receive, find, undo, trash, and the interactive picker:
+link, share/receive, find, undo, trash, and the interactive Composer:
 
 ```powershell
 $demo = Join-Path $env:TEMP "ctx-playground"
@@ -57,12 +78,11 @@ Get-Clipboard
 ctx link
 Get-Clipboard
 
-# 5. Search, undo last change, and share with a temporary 3-word code
+# 5. Search and undo the last change
 ctx find "checkout"
 ctx undo
-ctx share
 
-# 6. Open the interactive terminal picker (Up/Down, Enter, C Copy, L Link, A Add, ? Help, Q Quit)
+# 6. Open the interactive Composer (/ commands, @ files, Ctrl+F search, Esc back)
 ctx
 
 # Clean up sandbox env var when finished
@@ -230,7 +250,7 @@ npm run sbom
 
 | Command | Action |
 |---|---|
-| `ctx` | Open interactive terminal picker |
+| `ctx` | Open interactive Composer |
 | `ctx "note" file.log` | Capture text, files, URLs, or directories |
 | `ctx .` | Capture current directory (skips `.git`, `target`, `node_modules`) |
 | `git diff \| ctx` | Capture piped output |

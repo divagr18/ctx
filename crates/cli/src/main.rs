@@ -1,6 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod completions;
+mod connect;
+mod doctor;
 mod inspector;
+mod preview;
+mod qr_render;
 mod share_cmd;
 mod tui;
 mod ux;
@@ -22,13 +27,21 @@ use ctx_store::bundle::{
     export_ctxpack, import_ctxpack, summarize_verified_bundle, verify_ctxpack, ExportOptions,
     ImportMode,
 };
-use ctx_store::crypto::{KeyProtector, PassphraseKeyProtector};
 use ctx_store::vault::{CapsuleSummary, ReadActivity, RetentionClass, VaultConfig, VaultStore};
+use ctx_store::vault_access::{
+    detect_legacy_cwd_vault, migrate_legacy_vault, resolve_key_protector, resolve_vault_dir,
+    VaultAccessOptions,
+};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-#[cfg(windows)]
-use ctx_store::crypto::DpapiKeyProtector;
+use crate::completions::{generate_completion_script, CompletionShell};
+use crate::connect::{connect_client, disconnect_client, list_integrations, IntegrationScope};
+use crate::doctor::{
+    apply_safe_repairs, build_update_guidance, plan_safe_repairs, redact_support_report,
+    run_doctor_checks, CheckStatus,
+};
+use crate::preview::{diff_revisions, read_clipboard_capture, ClipboardCapture};
 
 use crate::share_cmd::{run_config, run_receive, run_share, ConfigCommand, ReceiveArgs, ShareArgs};
 use crate::ux::{
@@ -43,20 +56,29 @@ use crate::ux::{
     name = "ctx",
     version,
     about = "Three words to carry your context anywhere",
-    long_about = "Capture text, files, directories, URLs, or piped output under a three-word address.\n\nEveryday commands:\n  ctx                              Open interactive picker\n  ctx \"note\" file.log              Capture anything into a new context\n  ctx .                            Capture the current directory\n  git diff | ctx                   Capture piped output\n  ctx cedar.glass.orbit            View a context\n  ctx add \"note\" / file.patch      Append to the active context\n  ctx use cedar.glass.orbit        Switch active context for this project\n  ctx copy [alias]                 Copy privacy-filtered content\n  ctx link [alias]                 Copy ctx:// reference link\n  ctx share [alias]                Create a temporary 3-word share code\n  ctx receive <code>               Receive a shared context\n  ctx find \"query\"                 Search across contexts\n  ctx undo [alias]                 Undo the last change\n  ctx rm <alias>                   Move a context to trash"
+    long_about = "Capture text, files, directories, URLs, or piped output under a three-word address.\n\nEveryday actions:\n  ctx                              Open the interactive composer\n  ctx \"note\" file.log              Capture anything into a new context\n  ctx .                            Capture the current directory\n  git diff | ctx                   Capture piped output\n  ctx cedar.glass.orbit            Recall a context locally\n  ctx add \"note\" / file.patch      Append to the active context\n  ctx use cedar.glass.orbit        Switch active context for this project\n  ctx copy [alias]                 Copy privacy-filtered Markdown\n  ctx link [alias]                 Copy local ctx:// reference URI\n  ctx paste                        Capture clipboard text or screenshot\n  ctx find \"query\"                 Search across contexts\n  ctx diff [alias]                 Compare revisions without mutating head\n  ctx undo [alias]                 Undo the last change\n  ctx rm <alias>                   Move a context to trash\n\nSharing:\n  ctx share [alias]                Share a snapshot (4 words online, 3 in a folder)\n  ctx receive [code]               Receive a shared context\n  ctx config show                  Inspect or update sharing settings\n\nMaintenance & integrations:\n  ctx doctor                       Check installation, PATH, keyring, and helpers\n  ctx health                       Verify encrypted vault integrity\n  ctx connect [client]             Connect Claude, Cursor, VS Code, Codex, or Chrome\n  ctx disconnect <client>          Remove a client integration cleanly\n  ctx update                       Check install channel and upgrade instructions\n  ctx completions <shell>          Generate static shell completions\n  ctx migrate-vault                Safely migrate a legacy working-directory vault"
 )]
 struct Cli {
-    /// Vault directory path (defaults to %LOCALAPPDATA%\\ctx\\vault).
+    /// Vault directory path (defaults to platform per-user data directory).
     #[arg(long, env = "CTX_VAULT_DIR", global = true)]
     vault: Option<PathBuf>,
 
-    /// Optional passphrase protector (defaults to Windows DPAPI when omitted).
-    #[arg(long, env = "CTX_VAULT_PASSPHRASE", global = true)]
+    /// Optional passphrase protector (defaults to OS keyring / Windows DPAPI).
+    #[arg(
+        long,
+        env = "CTX_VAULT_PASSPHRASE",
+        hide_env_values = true,
+        global = true
+    )]
     passphrase: Option<String>,
 
     /// Emit machine-readable JSON output.
     #[arg(long, global = true)]
     json: bool,
+
+    /// Plain ASCII output without Unicode glyphs or terminal graphics (also honors `NO_COLOR=1`).
+    #[arg(long, global = true)]
+    plain: bool,
 
     #[command(subcommand)]
     command: Option<Commands>,
@@ -419,12 +441,134 @@ enum Commands {
     /// Run full vault cryptographic and structural integrity verification.
     Health,
 
+    /// Run local installation diagnostics, safe repairs, or a redacted support report.
+    Doctor {
+        /// Explicitly probe configured online share relay connectivity.
+        #[arg(long)]
+        online: bool,
+
+        /// Preview or apply safe owned metadata repairs (never touches keys or vaults).
+        #[arg(long)]
+        fix: bool,
+
+        /// Confirm safe repairs non-interactively with --fix.
+        #[arg(long)]
+        yes: bool,
+
+        /// Emit a redacted support report safe to share (strips usernames, paths, and tokens).
+        #[arg(long)]
+        report: bool,
+    },
+
+    /// Detect, preview, and connect supported AI clients or browser native hosts.
+    Connect {
+        /// Optional client name (claude-desktop, cursor, claude-code, vscode, codex, chrome, edge, generic).
+        client: Option<String>,
+
+        /// Configuration scope (`user` or `project`).
+        #[arg(long, default_value = "user")]
+        scope: String,
+
+        /// Write the previewed configuration change (creates a backup first).
+        #[arg(long)]
+        apply: bool,
+
+        /// Approved browser extension ID (required for chrome or edge native host registration).
+        #[arg(long)]
+        extension_id: Option<String>,
+
+        /// Optional explicit config file path override (for custom layouts or tests).
+        #[arg(long)]
+        config_path: Option<PathBuf>,
+    },
+
+    /// Remove a previously connected client integration while preserving unrelated settings.
+    Disconnect {
+        /// Client name (claude-desktop, cursor, claude-code, vscode, codex, chrome, edge).
+        client: String,
+
+        /// Configuration scope (`user` or `project`).
+        #[arg(long, default_value = "user")]
+        scope: String,
+
+        /// Apply the removal (preview-only without --apply).
+        #[arg(long)]
+        apply: bool,
+
+        /// Optional explicit config file path override.
+        #[arg(long)]
+        config_path: Option<PathBuf>,
+    },
+
+    /// Inspect installation channel and show the exact safe upgrade command.
+    Update {
+        /// Optional explicit release-manifest.json URL.
+        #[arg(long)]
+        manifest_url: Option<String>,
+    },
+
+    /// Generate static shell completions (never unlocks the vault or accesses the network).
+    Completions {
+        /// Target shell (powershell, bash, zsh, fish).
+        #[arg(value_enum)]
+        shell: CompletionShell,
+    },
+
+    /// Detect and safely migrate a legacy working-directory vault to the durable per-user path.
+    MigrateVault {
+        /// Optional explicit legacy vault directory (defaults to ./.ctx-vault/ctx/vault).
+        #[arg(long)]
+        from: Option<PathBuf>,
+
+        /// Optional legacy passphrase (defaults to the retired pre-I0 shared fallback only for migration).
+        #[arg(long)]
+        legacy_passphrase: Option<String>,
+
+        /// Execute the verified atomic migration (preview-only without --apply).
+        #[arg(long)]
+        apply: bool,
+    },
+
+    /// Explicitly capture clipboard text or a clipboard image (PNG) into a new context.
+    Paste {
+        /// Optional custom alias.
+        #[arg(long)]
+        alias: Option<String>,
+    },
+
+    /// Compare two revisions of a context without mutating the active head.
+    Diff {
+        /// Context alias, ctx:// URI, or UUID (defaults to active context).
+        target: Option<String>,
+
+        /// Starting revision ID (defaults to previous revision).
+        #[arg(long)]
+        from: Option<String>,
+
+        /// Ending revision ID (defaults to head revision).
+        #[arg(long)]
+        to: Option<String>,
+    },
+
     /// Smart positional arguments: capture text/files/dirs/URLs or recall an existing context.
     #[command(external_subcommand)]
     Smart(Vec<String>),
 }
 
 fn main() -> ExitCode {
+    // Windows defaults the primary thread to a 1 MiB stack, which can overflow in unoptimized
+    // debug builds during clap subcommand construction. Use an 8 MiB stack consistently everywhere.
+    match std::thread::Builder::new()
+        .name("ctx-main".to_string())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(real_main)
+    {
+        Ok(handle) => handle.join().unwrap_or(ExitCode::FAILURE),
+        Err(_) => real_main(),
+    }
+}
+
+fn real_main() -> ExitCode {
     let mut cli = Cli::parse();
     // clap treats arguments following an external subcommand as opaque.
     if let Some(Commands::Smart(args)) = &mut cli.command {
@@ -490,35 +634,17 @@ fn exit_code_for(code: ErrorCode) -> ExitCode {
     }
 }
 
-fn default_vault_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map_or_else(|| PathBuf::from(".ctx-vault"), PathBuf::from)
-        .join("ctx")
-        .join("vault")
-}
-
-fn make_protector(passphrase: Option<&str>) -> Box<dyn KeyProtector> {
-    if let Some(p) = passphrase {
-        let fast = std::env::var("CTX_TEST_FAST_KDF").as_deref() == Ok("1");
-        if fast {
-            Box::new(PassphraseKeyProtector::for_testing(p))
-        } else {
-            Box::new(PassphraseKeyProtector::new(p))
-        }
-    } else {
-        #[cfg(windows)]
-        {
-            Box::new(DpapiKeyProtector)
-        }
-        #[cfg(not(windows))]
-        {
-            Box::new(PassphraseKeyProtector::new("local-default-vault-key"))
-        }
+fn vault_options(vault: Option<PathBuf>, passphrase: Option<&str>) -> VaultAccessOptions {
+    VaultAccessOptions {
+        explicit_vault_dir: vault,
+        explicit_passphrase: passphrase.map(ToOwned::to_owned),
+        allow_interactive_prompt: io::stdin().is_terminal(),
     }
 }
 
 fn open_vault(vault_dir: &Path, passphrase: Option<&str>) -> Result<VaultStore, ProtocolError> {
-    let protector = make_protector(passphrase);
+    let opts = vault_options(Some(vault_dir.to_path_buf()), passphrase);
+    let protector = resolve_key_protector(vault_dir, &opts)?;
     VaultStore::open(vault_dir, protector.as_ref(), VaultConfig::default())
 }
 
@@ -796,7 +922,7 @@ fn handle_no_args(
     }
 
     if !json_mode && io::stdin().is_terminal() && io::stdout().is_terminal() {
-        return tui::run_interactive_picker(vault_dir, store);
+        return tui::run(vault_dir, store);
     }
 
     let caps = store.list_capsules(false)?;
@@ -1114,14 +1240,40 @@ fn handle_undo(
         None => resolve_target_or_active(vault_dir, store, None)?,
     };
     let summary = store.get_capsule_summary(&capsule_id)?;
-    let current = store.inspect_capsule(&capsule_id, Some(&head_rev), ReadActivity::User)?;
+    let (parent_rev, committed) = undo_revision(store, &capsule_id, &head_rev)?;
+    let label = display_alias(&summary);
+
+    if json_mode {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "capsuleId": capsule_id,
+                "alias": summary.alias,
+                "revertedFrom": head_rev,
+                "restoredFrom": parent_rev,
+                "revision": committed.revision,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!("✓ Undid last change on {label}");
+    }
+    Ok(())
+}
+
+fn undo_revision(
+    store: &VaultStore,
+    capsule_id: &str,
+    head_rev: &str,
+) -> Result<(String, ctx_protocol::manifest::Manifest), ProtocolError> {
+    let current = store.inspect_capsule(capsule_id, Some(head_rev), ReadActivity::User)?;
     let parent_rev = current.parents.first().ok_or_else(|| {
         ProtocolError::new(
             ErrorCode::InvalidRequest,
-            format!("nothing to undo on '{}'", display_alias(&summary)),
+            format!("nothing to undo on '{capsule_id}'"),
         )
     })?;
-    let parent = store.inspect_capsule(&capsule_id, Some(parent_rev), ReadActivity::User)?;
+    let parent = store.inspect_capsule(capsule_id, Some(parent_rev), ReadActivity::User)?;
 
     let parent_node_ids: BTreeSet<&str> = parent.nodes.iter().map(|n| n.id.as_str()).collect();
     let current_objs: BTreeSet<(&str, &str, u64)> = current
@@ -1159,7 +1311,7 @@ fn handle_undo(
         } = &pnode.payload
         {
             if !current_objs.contains(&(object_id.as_str(), digest.as_str(), *size)) {
-                let bytes = store.read_payload(&capsule_id, parent_rev, &pnode.id)?;
+                let bytes = store.read_payload(capsule_id, parent_rev, &pnode.id)?;
                 restored.payload = PayloadDescriptor::Inline {
                     base64: STANDARD.encode(&bytes),
                 };
@@ -1174,25 +1326,8 @@ fn handle_undo(
     }
 
     let idem = format!("cli-undo-{}", Uuid::now_v7().simple());
-    let committed = store.commit_revision("local:cli", &capsule_id, &head_rev, &idem, &ops)?;
-    let label = display_alias(&summary);
-
-    if json_mode {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                "capsuleId": capsule_id,
-                "alias": summary.alias,
-                "revertedFrom": head_rev,
-                "restoredFrom": parent_rev,
-                "revision": committed.revision,
-            }))
-            .unwrap_or_default()
-        );
-    } else {
-        println!("✓ Undid last change on {label}");
-    }
-    Ok(())
+    let committed = store.commit_revision("local:cli", capsule_id, head_rev, &idem, &ops)?;
+    Ok((parent_rev.clone(), committed))
 }
 
 fn handle_find(
@@ -1260,16 +1395,299 @@ fn handle_find(
     Ok(())
 }
 
+fn parse_scope(raw: &str) -> Result<IntegrationScope, ProtocolError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "user" => Ok(IntegrationScope::User),
+        "project" => Ok(IntegrationScope::Project),
+        other => Err(ProtocolError::new(
+            ErrorCode::InvalidRequest,
+            format!("invalid scope '{other}'; expected 'user' or 'project'"),
+        )),
+    }
+}
+
 fn run(cli: Cli) -> Result<(), ProtocolError> {
     let json_mode = cli.json;
-    let vault_dir = cli.vault.clone().unwrap_or_else(default_vault_dir);
+    let plain_mode = cli.plain
+        || std::env::var("NO_COLOR").is_ok_and(|v| !v.is_empty())
+        || std::env::var("CLICOLOR").as_deref() == Ok("0")
+        || !io::stdout().is_terminal();
 
-    // Commands that do not require opening an existing vault first.
-    if let Some(Commands::Config { action }) = cli.command {
-        return run_config(&vault_dir, action, json_mode);
-    }
+    // Commands that NEVER unlock or initialize a vault.
     match &cli.command {
-        Some(Commands::Verify { bundle }) => {
+        Some(Commands::Completions { shell }) => {
+            print!("{}", generate_completion_script(*shell));
+            return Ok(());
+        }
+        Some(Commands::Update { manifest_url }) => {
+            let guide = build_update_guidance(manifest_url.as_deref());
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&guide).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "ctx v{} (channel: {})",
+                    guide.current_version, guide.channel
+                );
+                println!("{}", guide.note);
+                println!("\nUpgrade command:\n  {}", guide.command);
+            }
+            return Ok(());
+        }
+        Some(Commands::Doctor {
+            online,
+            fix,
+            yes,
+            report,
+        }) => {
+            let diag = run_doctor_checks(cli.vault.as_deref(), cli.passphrase.as_deref(), *online);
+            if *report {
+                print!("{}", redact_support_report(&diag));
+                return Ok(());
+            }
+            if *fix {
+                let planned = plan_safe_repairs();
+                if planned.is_empty() {
+                    if json_mode {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "repairsNeeded": 0,
+                                "applied": [],
+                            }))
+                            .unwrap_or_default()
+                        );
+                    } else {
+                        println!("No safe metadata repairs needed.");
+                    }
+                    return Ok(());
+                }
+                if !*yes {
+                    if json_mode {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "preview": true,
+                                "planned": planned,
+                            }))
+                            .unwrap_or_default()
+                        );
+                    } else {
+                        println!(
+                            "Planned safe metadata repairs (re-run with --fix --yes to apply):"
+                        );
+                        for act in &planned {
+                            println!("  - {} ({})", act.description, act.target_path.display());
+                        }
+                    }
+                    return Ok(());
+                }
+                let applied = apply_safe_repairs(&planned)?;
+                if json_mode {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "applied": applied,
+                        }))
+                        .unwrap_or_default()
+                    );
+                } else {
+                    for line in applied {
+                        println!("{} {line}", if plain_mode { "[ok]" } else { "✓" });
+                    }
+                }
+                return Ok(());
+            }
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&diag).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "ctx doctor  v{} ({}/{}, channel: {})",
+                    diag.version, diag.os, diag.arch, diag.channel
+                );
+                for c in &diag.checks {
+                    let badge = match (c.status, plain_mode) {
+                        (CheckStatus::Healthy, true) => "[ok]  ",
+                        (CheckStatus::Healthy, false) => "✓     ",
+                        (CheckStatus::Optional, _) => "[opt] ",
+                        (CheckStatus::Degraded, _) => "[warn]",
+                        (CheckStatus::Blocking, _) => "[FAIL]",
+                    };
+                    println!("  {badge} {}: {}", c.id, c.summary);
+                    if !c.detail.is_empty() {
+                        println!("          {}", c.detail);
+                    }
+                    if let Some(next) = &c.next_action {
+                        println!("          -> {next}");
+                    }
+                }
+            }
+            if diag.has_blocking {
+                return Err(ProtocolError::new(
+                    ErrorCode::StorageUnavailable,
+                    "blocking installation issues detected (see `ctx doctor` output above)",
+                ));
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
+
+    let vault_dir = resolve_vault_dir(cli.vault.as_deref())?;
+
+    // Commands that use vault_dir path without opening/initializing the SQLite vault.
+    match cli.command {
+        Some(Commands::Config { action }) => {
+            return run_config(&vault_dir, action, json_mode);
+        }
+        Some(Commands::Connect {
+            client,
+            scope,
+            apply,
+            extension_id,
+            config_path,
+        }) => {
+            let parsed_scope = parse_scope(&scope)?;
+            if let Some(name) = client {
+                let out = connect_client(
+                    &name,
+                    parsed_scope,
+                    &vault_dir,
+                    apply,
+                    extension_id.as_deref(),
+                    config_path.as_deref(),
+                )?;
+                if json_mode {
+                    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+                } else {
+                    println!("Client: {} (status: {})", out.client, out.status);
+                    if let Some(p) = &out.config_path {
+                        println!("Config: {}", p.display());
+                    }
+                    if let Some(b) = &out.backup_path {
+                        println!("Backup: {}", b.display());
+                    }
+                    if !out.preview_snippet.is_empty() && !out.applied {
+                        println!("\nPreview:\n{}", out.preview_snippet);
+                    }
+                    println!("{}", out.note);
+                }
+            } else {
+                let items = list_integrations(parsed_scope);
+                if json_mode {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&items).unwrap_or_default()
+                    );
+                } else {
+                    println!("Available integrations (run `ctx connect <client>` to preview, `--apply` to write):");
+                    for item in &items {
+                        println!(
+                            "  {:<15} {:<12} {}",
+                            item.id,
+                            format!("{:?}", item.state).to_lowercase(),
+                            item.detail
+                        );
+                    }
+                }
+            }
+            return Ok(());
+        }
+        Some(Commands::Disconnect {
+            client,
+            scope,
+            apply,
+            config_path,
+        }) => {
+            let parsed_scope = parse_scope(&scope)?;
+            let out = disconnect_client(&client, parsed_scope, apply, config_path.as_deref())?;
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            } else {
+                println!("Client: {} (status: {})", out.client, out.status);
+                if let Some(b) = &out.backup_path {
+                    println!("Backup: {}", b.display());
+                }
+                println!("{}", out.note);
+            }
+            return Ok(());
+        }
+        Some(Commands::MigrateVault {
+            from,
+            legacy_passphrase,
+            apply,
+        }) => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let legacy_path =
+                from.unwrap_or_else(|| cwd.join(".ctx-vault").join("ctx").join("vault"));
+            if !apply {
+                let detected = detect_legacy_cwd_vault(&cwd, &vault_dir)?;
+                if json_mode {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "preview": true,
+                            "legacyPath": legacy_path,
+                            "targetPath": vault_dir,
+                            "detectedInCwd": detected,
+                        }))
+                        .unwrap_or_default()
+                    );
+                } else if let Some(d) = detected {
+                    println!("Legacy vault detected:");
+                    println!(
+                        "  From:   {} ({} files, {} bytes)",
+                        d.legacy_path.display(),
+                        d.file_count,
+                        d.total_bytes
+                    );
+                    println!("  To:     {}", d.target_path.display());
+                    if d.target_already_exists {
+                        println!("  Status: Destination already exists (ctx will NOT silently merge two vaults).");
+                    } else {
+                        println!("  Action: Re-run `ctx migrate-vault --apply` to verify, rotate keys, and migrate atomically.");
+                    }
+                } else {
+                    println!(
+                        "No legacy working-directory vault found at '{}'.",
+                        legacy_path.display()
+                    );
+                }
+                return Ok(());
+            }
+            let opts = vault_options(Some(vault_dir.clone()), cli.passphrase.as_deref());
+            let new_prot = resolve_key_protector(&vault_dir, &opts)?;
+            let outcome = migrate_legacy_vault(
+                &legacy_path,
+                &vault_dir,
+                legacy_passphrase.as_deref(),
+                new_prot.as_ref(),
+            )?;
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&outcome).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "✓ Migrated {} capsule(s) and {} object(s)",
+                    outcome.verified_capsules, outcome.verified_objects
+                );
+                println!("  New vault:      {}", outcome.migrated_to.display());
+                println!(
+                    "  Legacy archive: {}",
+                    outcome.legacy_archive_path.display()
+                );
+                println!("  Warning: {}", outcome.warning);
+            }
+            return Ok(());
+        }
+        Some(Commands::Verify { ref bundle }) => {
             let verified = verify_ctxpack(bundle)?;
             let report = summarize_verified_bundle(&verified);
             if json_mode {
@@ -1291,10 +1709,11 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
             return Ok(());
         }
         Some(Commands::Restore {
-            backup,
-            recovery_passphrase,
+            ref backup,
+            ref recovery_passphrase,
         }) => {
-            let protector = make_protector(cli.passphrase.as_deref());
+            let opts = vault_options(Some(vault_dir.clone()), cli.passphrase.as_deref());
+            let protector = resolve_key_protector(&vault_dir, &opts)?;
             let fast = std::env::var("CTX_TEST_FAST_KDF").as_deref() == Ok("1");
             let restored = VaultStore::restore_encrypted_backup(
                 backup,
@@ -1484,6 +1903,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                     relay_only,
                     preview,
                     json_mode,
+                    plain: plain_mode,
                 },
             )?;
         }
@@ -1989,7 +2409,79 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
             }
         }
 
-        Commands::Config { .. } | Commands::Verify { .. } | Commands::Restore { .. } => {
+        Commands::Paste { alias } => {
+            let mut used = BTreeSet::new();
+            let node = match read_clipboard_capture()? {
+                ClipboardCapture::Text(text) => {
+                    let nid = safe_node_id_from_label("clipboard", &mut used);
+                    make_text_node(nid, &text, "text/plain")
+                }
+                ClipboardCapture::ImagePng(png_bytes) => {
+                    let nid = safe_node_id_from_label("clipboard.png", &mut used);
+                    make_bytes_node(nid, &png_bytes, "image/png".to_string())
+                }
+            };
+            create_and_print_capture(
+                &vault_dir,
+                &store,
+                alias.as_deref(),
+                vec![node],
+                &[],
+                json_mode,
+            )?;
+        }
+
+        Commands::Diff { target, from, to } => {
+            let (capsule_id, head_rev) =
+                resolve_target_or_active(&vault_dir, &store, target.as_deref())?;
+            let to_rev = to.unwrap_or(head_rev);
+            let to_manifest =
+                store.inspect_capsule(&capsule_id, Some(&to_rev), ReadActivity::User)?;
+            let from_rev = if let Some(f) = from {
+                f
+            } else {
+                to_manifest.parents.first().cloned().ok_or_else(|| {
+                    ProtocolError::new(
+                        ErrorCode::NotFound,
+                        "context has only one revision; nothing earlier to diff against",
+                    )
+                })?
+            };
+            let from_manifest =
+                store.inspect_capsule(&capsule_id, Some(&from_rev), ReadActivity::User)?;
+            let report = diff_revisions(&store, &capsule_id, &from_manifest, &to_manifest);
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "Diff {} ({} -> {})",
+                    report.capsule_id, report.from_revision, report.to_revision
+                );
+                for n in &report.added_nodes {
+                    println!("  + {n}");
+                }
+                for n in &report.modified_nodes {
+                    println!("  ~ {n}");
+                }
+                for n in &report.removed_nodes {
+                    println!("  - {n}");
+                }
+                println!("  ({} unchanged)", report.unchanged_nodes);
+            }
+        }
+
+        Commands::Config { .. }
+        | Commands::Doctor { .. }
+        | Commands::Connect { .. }
+        | Commands::Disconnect { .. }
+        | Commands::Update { .. }
+        | Commands::Completions { .. }
+        | Commands::MigrateVault { .. }
+        | Commands::Verify { .. }
+        | Commands::Restore { .. } => {
             unreachable!()
         }
     }

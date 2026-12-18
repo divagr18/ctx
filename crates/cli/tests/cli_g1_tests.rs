@@ -1360,3 +1360,11 @@ fn cli_phase10_link_pickup_qr_revoke_and_phase12_live_room() {
 
     server.shutdown();
 }
+
+#[test]
+fn cli_help_hides_the_vault_passphrase() {
+    let vault = tempdir().unwrap();
+    let out = run_ctx(vault.path(), &["--help"], None);
+    assert!(out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("g1-test-vault-pass"));
+}

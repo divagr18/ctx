@@ -1,143 +1,36 @@
 <!doctype html>
-<!--
-  Source for the README workflow comparison card.
-  Rendered to docs/assets/context-compare-{dark,light}.png by render.ps1.
--->
-<html>
-<head>
+<html lang="en">
 <meta charset="utf-8">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&display=block" rel="stylesheet">
+<title>From a note and file to a reusable context</title>
 <style>
-  :root {
-    --bg: #080808; --panel: #0e0e0e; --ink: #f3f1ee; --muted: #8a8784;
-    --faint: #2a2a2a; --line: #161616; --accent: #ff5b35; --accent-soft: rgba(255,91,53,0.14);
-    --bad: #7d7b78; --good: #f3f1ee;
-  }
-  :root.light {
-    --bg: #faf9f7; --panel: #f2efe9; --ink: #121212; --muted: #6e6b67;
-    --faint: #dcd7cf; --line: #ece9e4; --accent: #ff5b35; --accent-soft: rgba(255,91,53,0.12);
-    --bad: #8a8784; --good: #121212;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
-  body {
-    width: 1280px; height: 470px; overflow: hidden; position: relative;
-    background-color: var(--bg);
-    background-image:
-      linear-gradient(var(--line) 1px, transparent 1px),
-      linear-gradient(90deg, var(--line) 1px, transparent 1px);
-    background-size: 40px 40px;
-    background-position: -1px -1px;
-    font-family: 'Space Grotesk', system-ui, sans-serif;
-    color: var(--ink);
-    padding: 34px 44px;
-    -webkit-font-smoothing: antialiased;
-  }
-  .frame { position: absolute; inset: 16px; border: 1px solid var(--line); pointer-events: none; }
-  .header {
-    display: flex; justify-content: space-between; align-items: baseline;
-    margin-bottom: 22px;
-  }
-  .title { font-size: 24px; font-weight: 600; letter-spacing: -0.6px; }
-  .title span { color: var(--accent); }
-  .sub { font: 500 13px/1 'IBM Plex Mono', monospace; color: var(--muted); letter-spacing: 1px; text-transform: uppercase; }
-
-  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
-  .card {
-    background: var(--panel); border: 1px solid var(--faint); padding: 24px 26px;
-    position: relative;
-  }
-  .card.ctx { border-color: var(--accent); }
-  .card-head {
-    display: flex; justify-content: space-between; align-items: center;
-    margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--faint);
-  }
-  .card-name { font-size: 19px; font-weight: 600; letter-spacing: -0.4px; }
-  .pill {
-    font: 500 12px/1 'IBM Plex Mono', monospace; padding: 5px 8px; letter-spacing: 1px;
-    text-transform: uppercase; border: 1px solid var(--faint); color: var(--muted);
-  }
-  .card.ctx .pill { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-
-  .pipeline {
-    display: flex; align-items: center; gap: 8px; margin-bottom: 20px;
-    font: 500 13px/1 'IBM Plex Mono', monospace;
-  }
-  .box {
-    padding: 9px 11px; border: 1px solid var(--faint); background: var(--bg);
-    color: var(--muted); white-space: nowrap;
-  }
-  .card.ctx .box.hi { border-color: var(--accent); color: var(--ink); }
-  .card.ctx .box.gate { background: var(--accent); border-color: var(--accent); color: #080808; font-weight: 600; }
-  .arrow { color: var(--muted); }
-  .card.ctx .arrow { color: var(--accent); }
-
-  .rows { display: flex; flex-direction: column; gap: 11px; }
-  .row {
-    display: flex; justify-content: space-between; align-items: center;
-    font-size: 14px; padding: 7px 10px; background: var(--bg); border: 1px solid var(--line);
-  }
-  .k { font: 500 12.5px/1 'IBM Plex Mono', monospace; color: var(--muted); }
-  .v { font: 500 12.5px/1 'IBM Plex Mono', monospace; }
-  .v.bad { color: var(--bad); }
-  .v.good { color: var(--good); }
-  .v.accent { color: var(--accent); }
+:root { --bg:#101113; --ink:#faf9f6; --sub:#bab9b7; --line:#424347; --hot:#ff7048; --tint:#281b18 }
+.light { --bg:#faf9f6; --ink:#171718; --sub:#525258; --line:#cccac6; --hot:#bf3710; --tint:#fff0e9 }
+* {box-sizing:border-box}
+body {margin:0; background:var(--bg); color:var(--ink); font: 600 32px 'Segoe UI',sans-serif}
+main {width:1280px; height:300px; display:grid; grid-template-columns: 324px 96px 364px 96px 324px; align-items:center; justify-content:center}
+section {text-align:center}
+svg {display:block; margin:0 auto 12px; fill:none; stroke:var(--hot); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round}
+p {color:var(--sub); margin:8px 0 0; font-size:25px; font-weight:400}
+code {font:600 27px Consolas,monospace}
+.address {padding:27px 0 30px; background:var(--tint); border:2px solid var(--hot); border-radius:12px}
+.address p {margin:0 0 10px; font-size:23px}
+.address code {font-size:31px; color:var(--hot)}
+.arrow {margin:0 auto;stroke:var(--sub)}
 </style>
-</head>
-<body>
-  <div class="frame"></div>
-  <div class="header">
-    <div class="title">Save anything once. <span>Carry it with three words.</span></div>
-    <div class="sub">CAPTURE · RECALL · COPY · SHARE · CLI · MCP · BROWSER</div>
-  </div>
-  <div class="grid">
-    <div class="card">
-      <div class="card-head">
-        <div class="card-name">Without ctx</div>
-        <div class="pill">Copy-paste chaos</div>
-      </div>
-      <div class="pipeline">
-        <div class="box">Tabs + Logs + Files</div>
-        <div class="arrow">──►</div>
-        <div class="box">Manual re-upload</div>
-        <div class="arrow">──►</div>
-        <div class="box">Every single tool</div>
-      </div>
-      <div class="rows">
-        <div class="row"><span class="k">Switching tools</span><span class="v bad">re-explain &amp; re-paste everything</span></div>
-        <div class="row"><span class="k">Notes + binaries + links</span><span class="v bad">scattered across 6 apps</span></div>
-        <div class="row"><span class="k">AI agents (Claude/Cursor)</span><span class="v bad">stale copy-paste or full disk access</span></div>
-        <div class="row"><span class="k">Secrets in logs &amp; URLs</span><span class="v bad">accidentally pasted verbatim</span></div>
-        <div class="row"><span class="k">Moving to another PC</span><span class="v bad">zip files, Slack DMs, lock-in</span></div>
-      </div>
-    </div>
-
-    <div class="card ctx">
-      <div class="card-head">
-        <div class="card-name">With ctx</div>
-        <div class="pill">3-word address</div>
-      </div>
-      <div class="pipeline">
-        <div class="box hi">Notes, files &amp; diff</div>
-        <div class="arrow">──►</div>
-        <div class="box gate">ctx ...</div>
-        <div class="arrow">──►</div>
-        <div class="box hi">CLI · Copy · MCP · Share</div>
-      </div>
-      <div class="rows">
-        <div class="row"><span class="k">Switching tools</span><span class="v accent">type 3 words; full context loads</span></div>
-        <div class="row"><span class="k">Notes + binaries + links</span><span class="v good">one command, zero flags</span></div>
-        <div class="row"><span class="k">AI agents (Claude/Cursor)</span><span class="v good">live MCP feed or ctx copy</span></div>
-        <div class="row"><span class="k">Secrets in logs &amp; URLs</span><span class="v accent">encrypted &amp; auto-redacted</span></div>
-        <div class="row"><span class="k">Moving to another PC</span><span class="v good">ctx share / receive or .ctxpack</span></div>
-      </div>
-    </div>
-  </div>
-  <script>
-    if (new URLSearchParams(location.search).get('theme') === 'light') {
-      document.documentElement.classList.add('light');
-    }
-  </script>
-</body>
+<script>if(new URLSearchParams(location.search).get('theme')==='light')document.documentElement.className='light'</script>
+<main>
+<section>
+<svg width="52" height="52" viewBox="0 0 48 48"><path d="M14 5h18l8 8v25H14zM32 5v9h8M7 12v32h26M20 21h13M20 28h9"/></svg>
+Save together
+<p>A note + trace.log</p>
+</section>
+<svg class="arrow" width="78" height="32"><path d="M4 16h66m-12-12 12 12-12 12"/></svg>
+<section class="address"><p>One local address</p><code>cedar.glass.orbit</code></section>
+<svg class="arrow" width="78" height="32"><path d="M4 16h66m-12-12 12 12-12 12"/></svg>
+<section>
+<svg width="52" height="52" viewBox="0 0 48 48"><rect x="3" y="7" width="42" height="34" rx="4"/><path d="m11 17 7 7-7 7m13 0h11"/></svg>
+Open both later
+<p><code>ctx cedar.glass.orbit</code></p>
+</section>
+</main>
 </html>

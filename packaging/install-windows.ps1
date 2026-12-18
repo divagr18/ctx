@@ -30,7 +30,21 @@ foreach ($bin in $Binaries) {
 Copy-Item -LiteralPath (Join-Path $RepoRoot "tools\export-reader\read-ctxpack.mjs") -Destination (Join-Path $LocalTools "read-ctxpack.mjs") -Force
 Copy-Item -LiteralPath (Join-Path $RepoRoot "packaging\sbom-and-checksums.json") -Destination (Join-Path $env:LOCALAPPDATA "ctx\sbom-and-checksums.json") -Force
 
-Write-Output "Installed Universal Context Bus binaries:"
+$sourceManifest = [ordered]@{
+    schemaVersion = 1
+    channel       = "source"
+    version       = ((& (Join-Path $CargoBin "ctx.exe") --version 2>$null) -replace '^ctx\s+', '').Trim()
+    installedAt   = (Get-Date).ToUniversalTime().ToString("o")
+    installRoot   = (Join-Path $env:LOCALAPPDATA "ctx")
+    binDir        = $CargoBin
+    entryPoint    = (Join-Path $CargoBin "ctx.exe")
+    ownedBinaries = $Binaries
+    devExtras     = @("ctx-share-server.exe")
+    pathModified  = $false
+}
+$sourceManifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $env:LOCALAPPDATA "ctx\install-manifest.json") -Encoding UTF8
+
+Write-Output "Installed ctx source build binaries (channel: source; operator extra: ctx-share-server.exe):"
 foreach ($bin in $Binaries) {
     $dest = Join-Path $CargoBin $bin
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash.ToLowerInvariant()

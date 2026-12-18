@@ -1,17 +1,13 @@
 #![forbid(unsafe_code)]
 
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ctx_mcp::McpServer;
 use ctx_policy::{ClientSession, Grant, PolicyLayer, PrincipalKind};
-use ctx_store::crypto::{KeyProtector, PassphraseKeyProtector};
-use ctx_store::vault::{VaultConfig, VaultStore};
+use ctx_store::vault::VaultStore;
+use ctx_store::vault_access::{open_default_vault, VaultAccessOptions};
 use serde_json::json;
-
-#[cfg(windows)]
-use ctx_store::crypto::DpapiKeyProtector;
 
 fn load_validated_grants(store: &VaultStore, client_id: &str) -> Vec<Grant> {
     if !store.is_client_active(client_id).unwrap_or(false) {
@@ -36,40 +32,11 @@ fn load_validated_grants(store: &VaultStore, client_id: &str) -> Vec<Grant> {
 }
 
 fn main() -> ExitCode {
-    let vault_dir = std::env::var_os("CTX_VAULT_DIR").map_or_else(
-        || {
-            std::env::var_os("LOCALAPPDATA")
-                .map_or_else(|| PathBuf::from(".ctx-vault"), PathBuf::from)
-                .join("ctx")
-                .join("vault")
-        },
-        PathBuf::from,
-    );
     let client_id =
         std::env::var("CTX_MCP_CLIENT_ID").unwrap_or_else(|_| "mcp-stdio-default".to_string());
 
-    let protector: Box<dyn KeyProtector> = match std::env::var("CTX_VAULT_PASSPHRASE") {
-        Ok(p) if !p.is_empty() => {
-            if std::env::var("CTX_TEST_FAST_KDF").as_deref() == Ok("1") {
-                Box::new(PassphraseKeyProtector::for_testing(p))
-            } else {
-                Box::new(PassphraseKeyProtector::new(p))
-            }
-        }
-        _ => {
-            #[cfg(windows)]
-            {
-                Box::new(DpapiKeyProtector)
-            }
-            #[cfg(not(windows))]
-            {
-                Box::new(PassphraseKeyProtector::new("local-default-vault-key"))
-            }
-        }
-    };
-
-    let store = match VaultStore::open(vault_dir, protector.as_ref(), VaultConfig::default()) {
-        Ok(s) => s,
+    let (_vault_dir, store) = match open_default_vault(&VaultAccessOptions::default()) {
+        Ok(opened) => opened,
         Err(e) => {
             eprintln!(
                 "ctx-mcp: failed to open vault [{}]: {}",

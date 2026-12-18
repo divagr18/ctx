@@ -1,0 +1,28 @@
+{
+  "name": "@divagr18/ctx",
+  "version": "0.1.0",
+  "description": "Three words to move all your context anywhere and everywhere, securely.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/divagr18/ctx.git"
+  },
+  "bin": {
+    "ctx": "bin/ctx.mjs"
+  },
+  "files": [
+    "bin/ctx.mjs",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@divagr18/ctx-win32-x64": "0.1.0",
+    "@divagr18/ctx-win32-arm64": "0.1.0",
+    "@divagr18/ctx-linux-x64": "0.1.0",
+    "@divagr18/ctx-linux-arm64": "0.1.0",
+    "@divagr18/ctx-darwin-arm64": "0.1.0",
+    "@divagr18/ctx-darwin-x64": "0.1.0"
+  }
+}

@@ -8,6 +8,9 @@ use ctx_protocol::error::{ErrorCode, ProtocolError};
 use ctx_store::bundle::DEFAULT_SHARE_MAX_PACKED_BYTES;
 use serde::{Deserialize, Serialize};
 
+/// Verified public hosted relay endpoint (strictly opt-in; never enabled silently).
+pub const PUBLIC_DEFAULT_RELAY_URL: &str = "wss://share.divagr.com";
+
 /// Default transport mode for plain `ctx share`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

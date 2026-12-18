@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/divagr18/ctx/spec/schemas/release-manifest.schema.json",
+  "title": "ctx Release Manifest v1",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "version",
+    "gitRevision",
+    "publishedAt",
+    "channel",
+    "artifacts"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "version": { "type": "string", "minLength": 1 },
+    "gitRevision": { "type": "string", "minLength": 7 },
+    "publishedAt": { "type": "string", "format": "date-time" },
+    "channel": { "enum": ["stable", "canary", "staging"] },
+    "releaseBaseUrl": { "type": "string" },
+    "publicRelayProfile": {
+      "type": "object",
+      "properties": {
+        "rendezvousUrl": { "type": "string" },
+        "optInRequired": { "type": "boolean" }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "bundleKind",
+          "target",
+          "os",
+          "arch",
+          "archiveName",
+          "archiveUrl",
+          "archiveBytes",
+          "sha256",
+          "entryPoint",
+          "binaries"
+        ],
+        "properties": {
+          "bundleKind": { "enum": ["customer", "operator"] },
+          "target": { "type": "string" },
+          "os": { "enum": ["windows", "linux", "macos"] },
+          "arch": { "enum": ["x86_64", "aarch64"] },
+          "abi": { "type": "string" },
+          "minOs": { "type": "string" },
+          "minLibc": { "type": ["string", "null"] },
+          "archiveName": { "type": "string" },
+          "archiveUrl": { "type": "string" },
+          "archiveBytes": { "type": "integer", "minimum": 1 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "attestationUrl": { "type": ["string", "null"] },
+          "sbomFile": { "type": ["string", "null"] },
+          "entryPoint": { "type": "string" },
+          "binaries": { "type": "array", "items": { "type": "string" } },
+          "helpers": { "type": "array", "items": { "type": "string" } },
+          "tools": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

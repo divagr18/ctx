@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +15,9 @@ test("standalone zero-dependency reader verifies real ctx-exported .ctxpack with
   const tmp = mkdtempSync(join(tmpdir(), "ctx-standalone-"));
   try {
     const binName = process.platform === "win32" ? "ctx.exe" : "ctx";
-    const ctxBin = join(ROOT, "target", "debug", binName);
+    const debugBin = join(ROOT, "target", "debug", binName);
+    const releaseBin = join(ROOT, "target", "release", binName);
+    const ctxBin = existsSync(debugBin) ? debugBin : releaseBin;
     const vault = join(tmp, "vault");
     const bigFile = join(tmp, "large.bin");
     const packFile = join(tmp, "export.ctxpack");

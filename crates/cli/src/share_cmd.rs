@@ -15,7 +15,9 @@ use ctx_transfer::async_pickup::{
     PickupUploadOptions,
 };
 use ctx_transfer::codes::{count_dot_words, ShareCode};
-use ctx_transfer::config::{validate_relay_url, DefaultShareMode, ShareConfig};
+use ctx_transfer::config::{
+    validate_relay_url, DefaultShareMode, ShareConfig, PUBLIC_DEFAULT_RELAY_URL,
+};
 use ctx_transfer::folder::{create_folder_share, default_folder_share_dir, receive_folder_share};
 use ctx_transfer::handoff::{QrInvitation, QrMode};
 use ctx_transfer::live_collab::{LiveCollabOwner, PeerDeviceIdentity};
@@ -47,6 +49,12 @@ pub enum ConfigCommand {
         #[arg(long)]
         relay: Option<String>,
     },
+    /// Opt in to the hosted public share relay (<wss://share.divagr.com>) for internet sharing.
+    UsePublicRelay {
+        /// Keep default `ctx share` offline (folder mode) instead of switching default-mode to internet.
+        #[arg(long)]
+        keep_folder_default: bool,
+    },
 }
 
 /// Parameters for `ctx share`.
@@ -70,6 +78,7 @@ pub struct ShareArgs {
     pub relay_only: bool,
     pub preview: bool,
     pub json_mode: bool,
+    pub plain: bool,
 }
 
 /// Parameters for `ctx receive`.
@@ -212,6 +221,11 @@ pub fn run_share(
             println!("Link    {}", created.link_uri);
             if let Some(q) = &qr_str {
                 println!("QR      {q}");
+                let cols = crossterm::terminal::size().map_or(80, |(c, _)| c as usize);
+                match crate::qr_render::render_terminal_qr(q, cols, args.plain) {
+                    Ok(art) => print!("\n{art}"),
+                    Err(msg) => eprintln!("QR notice: {msg}"),
+                }
             }
             println!(
                 "Revoke  ctx share --revoke-link {} --revoke-token {}",
@@ -391,6 +405,7 @@ pub fn run_share(
 
         let alias_ref = args.display_alias.as_str();
         let json_mode = args.json_mode;
+        let plain_mode = args.plain;
         let mut printed_sending = false;
 
         send_snapshot(
@@ -435,7 +450,16 @@ pub fn run_share(
                                 if let Ok(qr) =
                                     QrInvitation::for_live("default", &qr_endpoint, &parsed)
                                 {
-                                    println!("QR     {}", qr.encode());
+                                    let encoded = qr.encode();
+                                    println!("QR     {encoded}");
+                                    let cols =
+                                        crossterm::terminal::size().map_or(80, |(c, _)| c as usize);
+                                    match crate::qr_render::render_terminal_qr(
+                                        &encoded, cols, plain_mode,
+                                    ) {
+                                        Ok(art) => print!("\n{art}"),
+                                        Err(msg) => eprintln!("QR notice: {msg}"),
+                                    }
                                 }
                             }
                         }
@@ -939,6 +963,34 @@ pub fn run_config(
                 );
             } else {
                 println!("✓ Reachable: {url} ({rtt_ms} ms)");
+            }
+            Ok(())
+        }
+        ConfigCommand::UsePublicRelay {
+            keep_folder_default,
+        } => {
+            let mut cfg = ShareConfig::load(vault_dir)?;
+            if cfg.internet_disabled_by_policy
+                || std::env::var("CTX_DISABLE_INTERNET_SHARE").as_deref() == Ok("1")
+            {
+                return Err(ProtocolError::new(
+                    ErrorCode::PolicyBlocked,
+                    "internet sharing is disabled by local or managed policy",
+                ));
+            }
+            cfg.rendezvous_url = Some(PUBLIC_DEFAULT_RELAY_URL.to_string());
+            if !keep_folder_default {
+                cfg.default_mode = DefaultShareMode::Internet;
+            }
+            cfg.save(vault_dir)?;
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&cfg).unwrap_or_default());
+            } else {
+                println!("✓ Enabled hosted public relay: {PUBLIC_DEFAULT_RELAY_URL}");
+                if !keep_folder_default {
+                    println!("  default-mode set to internet (use `ctx share --folder` anytime for offline sharing)");
+                }
+                println!("  Verify connectivity anytime with `ctx config check`.");
             }
             Ok(())
         }

@@ -462,6 +462,10 @@ pub fn collect_directory_nodes(
                 skipped_count += 1;
                 continue;
             };
+            if meta.file_type().is_symlink() {
+                skipped_count += 1;
+                continue;
+            }
             // Do not walk outside the selected tree via symlinks or Windows junctions.
             #[cfg(windows)]
             {
@@ -472,13 +476,24 @@ pub fn collect_directory_nodes(
                 }
             }
             if meta.is_dir() {
-                if IGNORED_DIRS.contains(&fname) || fname.starts_with('.') {
+                if IGNORED_DIRS.contains(&fname)
+                    || fname.starts_with('.')
+                    || fname == ".ctx-vault"
+                    || path.join("vault.sqlite").is_file()
+                    || path.join("vault.db").is_file()
+                {
+                    skipped_count += 1;
                     continue;
                 }
                 stack.push(path);
                 continue;
             }
             if fname.starts_with('.')
+                || fname == "vault.sqlite"
+                || fname == "vault.db"
+                || fname == "share-config.json"
+                || fname == "active-contexts.json"
+                || fname == "install-manifest.json"
                 || fname.ends_with(".ctxpack")
                 || fname.ends_with(".ctxbackup")
                 || fname.ends_with(".sqlite")
@@ -618,17 +633,31 @@ pub fn render_quick_view(
                     || node.id.starts_with("stdin-")
                     || node.id.starts_with("n-");
                 if node.media_type.starts_with("image/") {
-                    let _ = writeln!(out, "  [img]   {:<34}{}", node.id, format_bytes(sz));
+                    let dim = crate::preview::inspect_image_header(&bytes)
+                        .map(|m| format!(" ({} {}x{})", m.format, m.width, m.height))
+                        .unwrap_or_default();
+                    let _ = writeln!(out, "  [img]   {:<34}{}{dim}", node.id, format_bytes(sz));
                 } else if is_note && node.media_type.starts_with("text/") {
-                    let text = String::from_utf8_lossy(&bytes);
+                    let text =
+                        crate::preview::sanitize_terminal_text(&String::from_utf8_lossy(&bytes));
                     let first = text
                         .lines()
                         .find(|l| !l.trim().is_empty())
                         .unwrap_or("")
                         .trim();
-                    let snippet: String =
-                        first.chars().filter(|c| !c.is_control()).take(60).collect();
+                    let snippet: String = first.chars().take(60).collect();
                     let _ = writeln!(out, "  [note]  {snippet}");
+                } else if !node.media_type.starts_with("text/")
+                    && node.media_type != "application/json"
+                {
+                    let summary_preview =
+                        crate::preview::render_node_preview(&bytes, &node.media_type, 1);
+                    let _ = writeln!(
+                        out,
+                        "  [file]  {:<34}{}  ({summary_preview})",
+                        node.id,
+                        format_bytes(sz)
+                    );
                 } else {
                     let _ = writeln!(out, "  [file]  {:<34}{}", node.id, format_bytes(sz));
                 }
