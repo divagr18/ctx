@@ -58,6 +58,7 @@ percent-encoding = "2.3"
 rand = "0.9"
 regex = "1.11"
 rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 sha2 = "0.10"

@@ -215,8 +215,19 @@ impl DirectTcpChannel {
     }
 }
 
+/// Installs the `ring` crypto provider for `rustls` once so `wss://` TLS connections
+/// never panic with a missing process-level provider.
+#[allow(deprecated)]
+fn ensure_tls_provider() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 /// Connects to a WebSocket rendezvous endpoint with a bounded connection timeout.
 pub async fn connect_rendezvous(url: &str, timeout: Duration) -> Result<ClientWs, ProtocolError> {
+    ensure_tls_provider();
     let (ws, _) = tokio::time::timeout(timeout, connect_async(url))
         .await
         .map_err(|_| {
