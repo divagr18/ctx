@@ -29,7 +29,7 @@ you save the new context. **Ctrl+F** or `/find` opens recent contexts with fuzzy
 | `//` or `@@` | Enter a literal leading slash or at sign. |
 | `/copy` and `/link` | Review filtered Markdown before copying, or copy the local address. |
 | `/history`, `/undo`, `/pin` | Browse read-only revisions, confirm undo or toggle pinning. |
-| `/share`, `/share-link`, `/share-live` | Review the original snapshot before starting a transfer. Internet modes require a relay. |
+| `/share`, `/share-link`, `/share-live` | Review the original snapshot before starting a transfer. Pickup links and live rooms require a self-hosted relay. |
 | `/receive` | Leave the Composer for the CLI's private code prompt. |
 | `/export` | Confirm a portable archive in the current folder. An existing file is never overwritten. |
 | `/doctor`, `/connect`, `/settings` | Check vault integrity, view manual MCP setup, or inspect the saved sharing configuration. |
@@ -106,11 +106,10 @@ Edits on the sender after code creation never alter the frozen snapshot, and sen
 `Saved by recipient` after the receiver commits a durable transactional receipt.
 
 ```powershell
-# 1. Start a local or self-hosted ctx-share-server (see deploy/sharing/README.md)
-ctx-share-server
+# 1. On both computers, opt in to the public relay for four-word transfers
+ctx config use-public-relay
 
-# 2. Point ctx at your relay and verify connectivity without sending any data
-ctx config set rendezvous-url ws://127.0.0.1:8787
+# 2. Check the connection
 ctx config check
 
 # 3. Preview what will be shared locally (zero network traffic)
@@ -123,7 +122,14 @@ ctx share --internet
 ctx receive amber.velvet.north.river
 ```
 
-### Offline asynchronous pickup links (`ctx share --link`)
+### Self-hosted sharing
+
+The public relay at `share.divagr.com` accepts four-word transfers only. To use pickup
+links or live rooms, [run your own relay](../deploy/sharing/README.md) and configure each
+participant with `ctx config set rendezvous-url wss://your-host`. The local `ctx link`
+command only copies a context address and works without a relay.
+
+#### Offline pickup links (`ctx share --link`)
 
 Send an encrypted snapshot when the recipient is offline. The 256-bit AES-256-GCM content key stays
 in the URL fragment (`#k=...`) and is never sent to the relay. Previewing metadata never consumes
@@ -140,7 +146,7 @@ ctx receive "ctxlink://v1/...#k=...&t=..."
 ctx share --revoke-link <pickup_id> --revoke-token <revoke_token>
 ```
 
-### Ongoing isolated live collaboration (`ctx share --live`)
+#### Live collaboration (`ctx share --live`)
 
 Opens an encrypted collaboration room built strictly from approved nodes (zero private history or
 local device metadata) with read-only default peer access, epoch key rotation on peer revocation,

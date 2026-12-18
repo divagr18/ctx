@@ -144,7 +144,7 @@ pub fn run_share(
                 "--revoke-link requires --revoke-token <token>",
             )
         })?;
-        let rendezvous_url = cfg.resolve_rendezvous_url(args.relay.as_deref())?;
+        let rendezvous_url = cfg.resolve_self_hosted_url(args.relay.as_deref())?;
         let rt = build_runtime()?;
         rt.block_on(revoke_pickup_link(&rendezvous_url, pickup_id, token))?;
         if args.json_mode {
@@ -164,7 +164,7 @@ pub fn run_share(
 
     // Phase 10: Asynchronous offline encrypted pickup link (`ctx share --link`).
     if args.link {
-        let rendezvous_url = cfg.resolve_rendezvous_url(args.relay.as_deref())?;
+        let rendezvous_url = cfg.resolve_self_hosted_url(args.relay.as_deref())?;
         let ttl_secs = if args.ttl == 10 {
             24 * 60 * 60
         } else {
@@ -242,7 +242,7 @@ pub fn run_share(
 
     // Phase 12: Ongoing isolated live collaboration room (`ctx share --live`).
     if args.live {
-        let rendezvous_url = cfg.resolve_rendezvous_url(args.relay.as_deref())?;
+        let rendezvous_url = cfg.resolve_self_hosted_url(args.relay.as_deref())?;
         let manifest = store.inspect_capsule(
             &args.capsule_id,
             Some(&args.revision),
@@ -579,7 +579,7 @@ pub fn run_receive(
         }
         let cap = PickupCapability::parse(&raw_code)?;
         let cfg = ShareConfig::load(vault_dir)?;
-        let rendezvous_url = cfg.resolve_rendezvous_url(effective_relay)?;
+        let rendezvous_url = cfg.resolve_self_hosted_url(effective_relay)?;
         let initial_active = get_active_context(vault_dir, store);
         let accept_flag = args.accept;
         let json_mode = args.json_mode;
@@ -986,7 +986,7 @@ pub fn run_config(
             if json_mode {
                 println!("{}", serde_json::to_string_pretty(&cfg).unwrap_or_default());
             } else {
-                println!("✓ Enabled hosted public relay: {PUBLIC_DEFAULT_RELAY_URL}");
+                println!("✓ Enabled public relay for four-word transfers only: {PUBLIC_DEFAULT_RELAY_URL}");
                 if !keep_folder_default {
                     println!("  default-mode set to internet (use `ctx share --folder` anytime for offline sharing)");
                 }

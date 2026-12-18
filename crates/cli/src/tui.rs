@@ -81,12 +81,8 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ("/copy", "Preview filtered Markdown", Action::Copy),
     ("/link", "Copy the local address", Action::Link),
     ("/share", "Choose how to send", Action::Share),
-    (
-        "/share-link",
-        "Create an encrypted pickup link",
-        Action::Pickup,
-    ),
-    ("/share-live", "Start a live room", Action::Live),
+    ("/share-link", "Self-hosted pickup link", Action::Pickup),
+    ("/share-live", "Self-hosted live room", Action::Live),
     ("/receive", "Enter a code privately", Action::Receive),
     ("/history", "Browse saved revisions", Action::History),
     ("/undo", "Revert the last change", Action::Undo),
@@ -101,8 +97,8 @@ const COMMANDS: &[(&str, &str, Action)] = &[
 ];
 const SHARE: &[(&str, &str, Action)] = &[
     ("Send now", "Four words · both online", Action::Send),
-    ("Create a link", "Encrypted pickup", Action::Pickup),
-    ("Collaborate", "Start a live room", Action::Live),
+    ("Create a link", "Self-hosted pickup", Action::Pickup),
+    ("Collaborate", "Self-hosted live room", Action::Live),
     (
         "Trusted folder",
         "Three words · same folder",

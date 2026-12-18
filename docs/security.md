@@ -45,7 +45,7 @@ the code and automated tests that enforce it.
 
 ## Verifying downloads
 
-Both installers compare the downloaded archive’s SHA-256 digest with the release manifest.
+Both installers compare the downloaded archive's SHA-256 digest with the release manifest.
 The [release page](https://github.com/divagr18/ctx/releases/latest) also provides individual
 `.sha256` files and `SHA256SUMS`. To verify the build provenance separately, download the
 archive and run the GitHub CLI with its filename. For example, on Windows x64 run

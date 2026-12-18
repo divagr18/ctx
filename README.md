@@ -36,7 +36,7 @@ When you debug an incident, review a PR, or hand off work to an AI agent or team
 
 - **Capture & recall locally:** Save notes, files, screenshots, directories, URLs, or piped output in one command, stored in an OS-keyring-encrypted local vault with zero cloud or account required.
 - **Move across tools & AI agents:** Recall by three words anywhere, copy privacy-filtered Markdown (`ctx copy` auto-redacts secrets and local paths), or wire directly into Claude Desktop, Cursor, VS Code, Codex, and Chrome (`ctx connect`).
-- **Transfer securely across machines:** Send end-to-end encrypted snapshots to another machine with a temporary 4-word PAKE code (`ctx share`), an expiring offline pickup link (`ctx share --link`), an isolated live room (`ctx share --live`), or an offline `.ctxpack` bundle.
+- **Transfer securely across machines.** Use a temporary four-word code while both people are online, or export a `.ctxpack` file for offline use. [Self-hosted relays](deploy/sharing/README.md) also support pickup links and live rooms.
 
 ## Quick start
 
@@ -180,7 +180,8 @@ for a filtered preview or **`/share`** to choose a transfer method.
 | `ctx link` | Copy `ctx://<name>` reference to clipboard |
 | `ctx paste` | Explicitly capture clipboard text or PNG screenshot |
 | `ctx diff [name]` | Compare revisions without mutating head |
-| `ctx share --internet` / `--link` / `--live` | Live 4-word transfer, offline pickup link, or isolated live room (`--qr` renders a terminal QR) |
+| `ctx share --internet` | Send a four-word invitation while both peers are online. Add `--qr` for a terminal QR code. |
+| `ctx share --link` / `ctx share --live` | Self-hosted relays only. Create an offline pickup link or start a live room. |
 | `ctx receive [code \| link \| qr]` | Receive via hidden prompt, 4-word code, `ctxlink://`, `ctx-qr:v1`, or 3-word folder |
 | `ctx config set / show / check / use-public-relay` | Configure share mode, hosted or self-hosted relay, and connectivity check |
 | `ctx connect [client]` / `ctx disconnect <client>` | Connect or disconnect Claude Desktop, Cursor, Claude Code, VS Code, Codex, Chrome, or Edge |
@@ -222,7 +223,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/div
 curl -LsSf https://raw.githubusercontent.com/divagr18/ctx/main/install.sh | sh
 ```
 
-The installers verify the archive’s SHA-256 checksum. Set `CTX_INSTALL_DIR` to choose a
+The installers verify the archive's SHA-256 checksum. Set `CTX_INSTALL_DIR` to choose a
 location. To pin a release, pass `-Version 0.1.0` to the downloaded PowerShell script or
 `--version 0.1.0` to the shell script. You can also
 [verify the build provenance](docs/security.md#verifying-downloads).

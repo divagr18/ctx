@@ -3,6 +3,14 @@
 `ctx-share-server` is the zero-plaintext WebSocket rendezvous and encrypted transit relay powering
 `ctx share --internet` and `ctx receive`.
 
+The public service at `share.divagr.com` supports four-word transfers only. A self-hosted
+server enables encrypted pickup links and live rooms by default. Both use in-memory
+storage, so a restart invalidates outstanding links and rooms.
+
+Set `CTX_SHARE_TRANSFERS_ONLY=1` to run a transfer-only server. It rejects all pickup and
+room requests, including reads, before storage access. Both peers must stay online.
+Encrypted transfers can include arbitrary file attachments. The relay cannot inspect them.
+
 ## 1. Start the service
 
 ```sh
@@ -43,6 +51,7 @@ ctx config set relay-only true
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `CTX_SHARE_TRANSFERS_ONLY` | `0` | Set to `1` to disable pickup links and live rooms |
 | `CTX_SHARE_BIND` | `0.0.0.0:8787` | Listener address |
 | `CTX_SHARE_MAX_SLOTS` | `4096` | Concurrent public slots (`1..=4096`, hard upper bound 4096) |
 | `CTX_SHARE_MAX_PER_IP` | `64` | Simultaneous connections per source IP |

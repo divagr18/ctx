@@ -159,11 +159,11 @@ enum Commands {
         #[arg(long)]
         internet: bool,
 
-        /// Upload an encrypted asynchronous offline pickup link (`ctxlink://v1/...#k=...&t=...`).
+        /// Create an encrypted pickup link on a self-hosted relay.
         #[arg(long)]
         link: bool,
 
-        /// Open an isolated ongoing live collaboration room (default peer access: read-only).
+        /// Open a live room on a self-hosted relay (read-only by default).
         #[arg(long)]
         live: bool,
 

@@ -180,9 +180,15 @@ async fn direct_tcp_and_forced_relay_end_to_end_with_frozen_revision_and_opaque_
         )
         .unwrap();
 
-    let server = start_share_server("127.0.0.1:0", ShareServerConfig::default())
-        .await
-        .expect("start share server");
+    let server = start_share_server(
+        "127.0.0.1:0",
+        ShareServerConfig {
+            transfers_only: true,
+            ..ShareServerConfig::default()
+        },
+    )
+    .await
+    .expect("start share server");
     let ws_url = server.ws_url();
 
     // --- Run 1: Direct TCP allowed (relay_only = false) ---
@@ -822,5 +828,64 @@ async fn canary_audit_proves_zero_secrets_in_server_logs_and_relay_only_hides_ip
             "secret word '{sw}' leaked in relay logs: {logs}"
         );
     }
+    server.shutdown();
+}
+
+#[tokio::test]
+async fn public_relay_rejects_pickups_and_rooms_before_dispatch() {
+    use ctx_transfer::transport::{connect_rendezvous, recv_rendezvous_msg, send_rendezvous_msg};
+    use ctx_transfer::wire::{
+        RendezvousClientMsg as Request, RendezvousServerMsg as Reply, ServerErrorCode,
+    };
+    let server = start_share_server(
+        "127.0.0.1:0",
+        ShareServerConfig {
+            transfers_only: true,
+            ..ShareServerConfig::default()
+        },
+    )
+    .await
+    .unwrap();
+    for msg in [
+        Request::PickupPutInit {
+            pickup_id: "test".into(),
+            token_salt_hex: "00".repeat(16),
+            download_token_hash: "00".repeat(32),
+            revoke_token_hash: "00".repeat(32),
+            ttl_secs: 60,
+            max_downloads: 1,
+            total_ciphertext_bytes: 42,
+            chunk_count: 1,
+            header_ciphertext_b64: "dGVzdA==".into(),
+        },
+        Request::PickupStat {
+            pickup_id: "test".into(),
+            download_token: "test".into(),
+        },
+        Request::LiveRoomOpen {
+            room_id: "test".into(),
+            owner_peer_id: "owner".into(),
+            token_salt_hex: "00".repeat(16),
+            owner_token_hash: "00".repeat(32),
+            initial_epoch: 1,
+        },
+        Request::LiveRoomPull {
+            room_id: "test".into(),
+            peer_id: "peer".into(),
+            auth_token: "test".into(),
+            after_seq: 0,
+        },
+    ] {
+        let mut ws = connect_rendezvous(&server.ws_url(), Duration::from_secs(3))
+            .await
+            .unwrap();
+        send_rendezvous_msg(&mut ws, &msg).await.unwrap();
+        let reply = recv_rendezvous_msg(&mut ws).await.unwrap();
+        assert!(
+            matches!(reply, Reply::Error { code: ServerErrorCode::Unauthorized, message } if message.contains("self-hosted"))
+        );
+    }
+    assert_eq!(server.stats().active_pickups, 0);
+    assert_eq!(server.stats().active_live_rooms, 0);
     server.shutdown();
 }

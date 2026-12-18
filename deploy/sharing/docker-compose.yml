@@ -14,6 +14,7 @@ services:
     ports:
       - "127.0.0.1:8787:8787"
     environment:
+      CTX_SHARE_TRANSFERS_ONLY: "${CTX_SHARE_TRANSFERS_ONLY:-0}"
       CTX_SHARE_BIND: "0.0.0.0:8787"
       CTX_SHARE_MAX_SLOTS: "4096"
       CTX_SHARE_MAX_PER_IP: "64"

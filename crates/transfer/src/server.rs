@@ -39,6 +39,8 @@ const MAX_LIVE_ROOM_EVENTS: usize = 2048;
 /// Server configuration for local, staging, and production rendezvous/transit deployments.
 #[derive(Debug, Clone)]
 pub struct ShareServerConfig {
+    /// Allow only ctx four-word rendezvous and transient forwarding. Disable all storage RPCs.
+    pub transfers_only: bool,
     /// Maximum concurrent waiting public slots (`1..=4096`, hard-clamped at 4096).
     pub max_slots: u16,
     /// Maximum active simultaneous connections allowed from a single source IP.
@@ -60,6 +62,7 @@ pub struct ShareServerConfig {
 impl Default for ShareServerConfig {
     fn default() -> Self {
         Self {
+            transfers_only: false,
             max_slots: MAX_PUBLIC_SLOT,
             max_connections_per_ip: 64,
             max_session_relay_bytes: 24 * 1024 * 1024,
@@ -209,6 +212,9 @@ impl ServerState {
         ),
         ServerErrorCode,
     > {
+        if self.config.transfers_only && app_id != crate::wire::SHARE_APP_ID {
+            return Err(ServerErrorCode::AppMismatch);
+        }
         if !self.accepting_new.load(Ordering::Relaxed) {
             return Err(ServerErrorCode::CapacityExhausted);
         }
@@ -930,6 +936,17 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
 
     // Route request-response pickup and live-room commands on a dedicated command loop.
     if is_rpc_msg(&first) {
+        // Every pickup and room operation enters through this single dispatch point.
+        // Refuse the whole connection before any state lookup, allocation or reply with data.
+        if state.config.transfers_only {
+            let _ = out_tx.send(RendezvousServerMsg::Error {
+                code: ServerErrorCode::Unauthorized,
+                message: "Pickup links and live rooms require a self-hosted relay. Use ctx share --internet for a four-word transfer.".into(),
+            }).await;
+            drop(out_tx);
+            let _ = writer.await;
+            return Ok(());
+        }
         let mut current = Some(first);
         while let Some(cmd) = current {
             if matches!(cmd, RendezvousClientMsg::Close { .. }) {

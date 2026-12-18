@@ -138,6 +138,25 @@ impl ShareConfig {
         Ok(chosen)
     }
 
+    /// Reject the hosted endpoint before exporting snapshots or sending pickup credentials.
+    pub fn resolve_self_hosted_url(
+        &self,
+        cli_override: Option<&str>,
+    ) -> Result<String, ProtocolError> {
+        let url = self.resolve_rendezvous_url(cli_override)?;
+        let endpoint = url
+            .parse::<tokio_tungstenite::tungstenite::http::Uri>()
+            .map_err(|_| ProtocolError::new(ErrorCode::InvalidRequest, "Invalid relay URL"))?;
+        if endpoint.host().is_some_and(|host| {
+            host.trim_end_matches('.')
+                .eq_ignore_ascii_case(PUBLIC_DEFAULT_RELAY_URL.trim_start_matches("wss://"))
+        }) {
+            return Err(ProtocolError::new(ErrorCode::PolicyBlocked,
+                "Pickup links and live rooms require a self-hosted relay. Set one with `ctx config set rendezvous-url wss://your-host` or use `ctx share --internet` for a four-word transfer."));
+        }
+        Ok(url)
+    }
+
     /// Returns whether `relay_only` is enforced by config, env (`CTX_SHARE_RELAY_ONLY=1`), or flag.
     pub fn effective_relay_only(&self, cli_flag: bool) -> bool {
         cli_flag || self.relay_only || std::env::var("CTX_SHARE_RELAY_ONLY").as_deref() == Ok("1")
@@ -163,4 +182,28 @@ pub fn validate_relay_url(url: &str) -> Result<(), ProtocolError> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosted_relay_only_supports_transfers() {
+        let config = ShareConfig::default();
+        for url in [
+            PUBLIC_DEFAULT_RELAY_URL,
+            "wss://SHARE.DIVAGR.com.:443/path",
+            "ws://share.divagr.com/",
+        ] {
+            assert!(config.resolve_rendezvous_url(Some(url)).is_ok());
+            assert_eq!(
+                config.resolve_self_hosted_url(Some(url)).unwrap_err().code,
+                ErrorCode::PolicyBlocked
+            );
+        }
+        assert!(config
+            .resolve_self_hosted_url(Some("wss://share.divagr.com.example"))
+            .is_ok());
+    }
 }

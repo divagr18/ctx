@@ -28,7 +28,17 @@ async fn main() {
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(128 * 1024 * 1024);
 
+    let transfers_only = match std::env::var("CTX_SHARE_TRANSFERS_ONLY").as_deref() {
+        Ok("1" | "true") => true,
+        Ok("0" | "false") | Err(std::env::VarError::NotPresent) => false,
+        _ => {
+            eprintln!("error: CTX_SHARE_TRANSFERS_ONLY must be 1, true, 0 or false");
+            std::process::exit(2);
+        }
+    };
+
     let config = ShareServerConfig {
+        transfers_only,
         max_slots,
         max_connections_per_ip: max_per_ip,
         max_session_relay_bytes: max_bytes,
@@ -41,7 +51,7 @@ async fn main() {
     match start_share_server(&bind, config).await {
         Ok(handle) => {
             println!(
-                "ctx-share-server listening on {} (slots=1..={}, max_per_ip={}, max_session_bytes={})",
+                "ctx-share-server listening on {} (transfers_only={transfers_only}, slots=1..={}, max_per_ip={}, max_session_bytes={})",
                 handle.local_addr(),
                 max_slots.clamp(1, 4096),
                 max_per_ip,
