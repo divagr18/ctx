@@ -580,3 +580,298 @@ fn rejects_malformed_and_adversarial_ctxpack_bundles() {
         Some(5)
     );
 }
+
+fn run_ctx_env(
+    vault: &Path,
+    work_dir: &Path,
+    extra_env: &[(&str, &str)],
+    args: &[&str],
+    stdin_bytes: Option<&[u8]>,
+) -> std::process::Output {
+    let mut cmd = Command::new(ctx_bin());
+    cmd.current_dir(work_dir)
+        .env("CTX_VAULT_DIR", vault)
+        .env("CTX_VAULT_PASSPHRASE", "ux-test-pass")
+        .env("CTX_TEST_FAST_KDF", "1")
+        .args(args);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    if stdin_bytes.is_some() {
+        cmd.stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn ctx");
+    if let Some(input) = stdin_bytes {
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(input)
+            .expect("write stdin");
+    }
+    child.wait_with_output().expect("wait ctx")
+}
+
+#[test]
+fn everyday_capture_recall_continue_copy_link_find_undo_rm_and_cwd_scoping() {
+    let tmp = tempdir().expect("tempdir");
+    let vault = tmp.path().join("vault");
+    let proj_a = tmp.path().join("proj-a");
+    let proj_b = tmp.path().join("proj-b");
+    let clip_file = tmp.path().join("clipboard.txt");
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    // Mark proj_a and proj_b as distinct project roots.
+    fs::write(proj_a.join("Cargo.toml"), "[package]\nname = \"a\"\n").unwrap();
+    fs::write(proj_b.join("package.json"), "{}\n").unwrap();
+
+    let trace_path = proj_a.join("trace.log");
+    fs::write(&trace_path, "ERROR timeout on /checkout\n").unwrap();
+    let img_path = proj_a.join("screenshot.png");
+    fs::write(&img_path, vec![0x89u8; 256]).unwrap();
+
+    // 1. Multi-item capture with no subcommand: text + file + image
+    let out = run_ctx_env(
+        &vault,
+        &proj_a,
+        &[],
+        &[
+            "Investigating checkout latency",
+            trace_path.to_str().unwrap(),
+            img_path.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(
+        out.status.success(),
+        "smart capture failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let alias_a = stdout
+        .trim()
+        .strip_prefix("✓ ")
+        .expect("should print ✓ <alias>")
+        .to_string();
+    assert_eq!(alias_a.split('.').count(), 3);
+
+    // 2. Recall by typing just the three words
+    let recall = run_ctx_env(&vault, &proj_a, &[], &[&alias_a], None);
+    assert!(recall.status.success());
+    let recall_text = String::from_utf8_lossy(&recall.stdout);
+    assert!(recall_text.contains(&alias_a));
+    assert!(recall_text.contains("Investigating checkout latency"));
+    assert!(recall_text.contains("trace.log"));
+    assert!(recall_text.contains("screenshot.png"));
+    assert!(recall_text.contains("3 items"));
+
+    // 3. Continue on active context without repeating alias (text + piped stdin + secret)
+    let add_note = run_ctx_env(
+        &vault,
+        &proj_a,
+        &[],
+        &["add", "Found root cause with key AKIAIOSFODNN7EXAMPLE"],
+        None,
+    );
+    assert!(
+        add_note.status.success(),
+        "ctx add failed: {}",
+        String::from_utf8_lossy(&add_note.stderr)
+    );
+    let add_pipe = run_ctx_env(
+        &vault,
+        &proj_a,
+        &[],
+        &["add"],
+        Some(b"diff --git a/checkout.rs b/checkout.rs\n+retry()\n"),
+    );
+    assert!(add_pipe.status.success());
+
+    // 4. Separate project directory must NOT share proj_a's active context
+    let isolated_add = run_ctx_env(&vault, &proj_b, &[], &["add", "unrelated"], None);
+    assert_eq!(isolated_add.status.code(), Some(3)); // NotFound: no active context in proj_b
+
+    // Capture in proj_b via piped stdin (`anything | ctx`)
+    let pipe_cap = run_ctx_env(
+        &vault,
+        &proj_b,
+        &[],
+        &[],
+        Some(b"Landing page hero copy draft"),
+    );
+    assert!(pipe_cap.status.success());
+    let alias_b = String::from_utf8_lossy(&pipe_cap.stdout)
+        .trim()
+        .strip_prefix("✓ ")
+        .expect("piped alias")
+        .to_string();
+    assert_ne!(alias_a, alias_b);
+
+    // Switch proj_b to alias_a via `ctx use`
+    let use_cmd = run_ctx_env(&vault, &proj_b, &[], &["use", &alias_a], None);
+    assert!(use_cmd.status.success());
+
+    // 5. `ctx copy` redacts secrets by default; `--raw` preserves them; `ctx link` copies URI only
+    let clip_env = [("CTX_CLIPBOARD_FILE", clip_file.to_str().unwrap())];
+    let copy_redacted = run_ctx_env(&vault, &proj_a, &clip_env, &["copy"], None);
+    assert!(
+        copy_redacted.status.success(),
+        "copy failed: {}",
+        String::from_utf8_lossy(&copy_redacted.stderr)
+    );
+    let copied = fs::read_to_string(&clip_file).unwrap();
+    assert!(copied.contains("Investigating checkout latency"));
+    assert!(
+        !copied.contains("AKIAIOSFODNN7EXAMPLE"),
+        "secret must be redacted in default ctx copy"
+    );
+
+    let copy_raw = run_ctx_env(&vault, &proj_a, &clip_env, &["copy", "--raw"], None);
+    assert!(copy_raw.status.success());
+    let copied_raw = fs::read_to_string(&clip_file).unwrap();
+    assert!(copied_raw.contains("AKIAIOSFODNN7EXAMPLE"));
+
+    let link_cmd = run_ctx_env(&vault, &proj_a, &clip_env, &["link"], None);
+    assert!(link_cmd.status.success());
+    assert_eq!(
+        fs::read_to_string(&clip_file).unwrap(),
+        format!("ctx://{alias_a}")
+    );
+
+    // 6. `ctx find` locates context by text content
+    let found = run_ctx_env(&vault, &proj_a, &[], &["find", "checkout", "latency"], None);
+    assert!(found.status.success());
+    assert!(String::from_utf8_lossy(&found.stdout).contains(&alias_a));
+
+    // 7. `ctx undo` reverts the piped diff addition (5 items -> 4 items)
+    let before_undo = run_ctx_env(&vault, &proj_a, &[], &[&alias_a], None);
+    assert!(String::from_utf8_lossy(&before_undo.stdout).contains("5 items"));
+
+    let undo = run_ctx_env(&vault, &proj_a, &[], &["undo"], None);
+    assert!(
+        undo.status.success(),
+        "undo failed: {}",
+        String::from_utf8_lossy(&undo.stderr)
+    );
+    let after_undo = run_ctx_env(&vault, &proj_a, &[], &[&alias_a], None);
+    assert!(String::from_utf8_lossy(&after_undo.stdout).contains("4 items"));
+
+    // 8. `ctx rm` moves to trash (archives) and clears active
+    let rm = run_ctx_env(&vault, &proj_b, &[], &["rm", &alias_b], None);
+    assert!(rm.status.success());
+    let listed = run_ctx_env(&vault, &proj_b, &[], &["list"], None);
+    assert!(!String::from_utf8_lossy(&listed.stdout).contains(&alias_b));
+}
+
+#[test]
+fn everyday_share_receive_directory_capture_and_ambiguity_guards() {
+    let tmp = tempdir().expect("tempdir");
+    let vault_sender = tmp.path().join("vault-sender");
+    let vault_receiver = tmp.path().join("vault-receiver");
+    let share_dir = tmp.path().join("shares");
+    let work_dir = tmp.path().join("sample-dir");
+    fs::create_dir_all(work_dir.join(".git")).unwrap();
+    fs::create_dir_all(work_dir.join("node_modules")).unwrap();
+    fs::write(work_dir.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(work_dir.join("node_modules").join("skip.js"), "ignored").unwrap();
+    fs::write(work_dir.join("README.md"), "# Sample\n").unwrap();
+    fs::write(work_dir.join("app.rs"), "fn main() {}\n").unwrap();
+
+    // 1. Directory capture (`ctx .`) excludes .git and node_modules
+    let dir_cap = run_ctx_env(&vault_sender, &work_dir, &[], &["."], None);
+    assert!(
+        dir_cap.status.success(),
+        "dir capture failed: {}",
+        String::from_utf8_lossy(&dir_cap.stderr)
+    );
+    let dir_out = String::from_utf8_lossy(&dir_cap.stdout);
+    assert!(dir_out.contains("Captured 2 files"));
+    let sender_alias = dir_out
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("✓ ")
+        .unwrap()
+        .to_string();
+
+    // 2. Ephemeral 3-word share -> receive in completely separate vault -> one-time burn
+    let share_env = [("CTX_SHARE_DIR", share_dir.to_str().unwrap())];
+    let shared = run_ctx_env(
+        &vault_sender,
+        &work_dir,
+        &share_env,
+        &["share", "--json"],
+        None,
+    );
+    assert!(
+        shared.status.success(),
+        "share failed: {}",
+        String::from_utf8_lossy(&shared.stderr)
+    );
+    let share_json: Value = serde_json::from_slice(&shared.stdout).unwrap();
+    let share_code = share_json["shareCode"].as_str().unwrap().to_string();
+    assert_eq!(share_code.split('.').count(), 3);
+    assert_ne!(share_code, sender_alias);
+
+    let recv = run_ctx_env(
+        &vault_receiver,
+        &work_dir,
+        &share_env,
+        &["receive", &share_code],
+        None,
+    );
+    assert!(
+        recv.status.success(),
+        "receive failed: {}",
+        String::from_utf8_lossy(&recv.stderr)
+    );
+    let recv_out = String::from_utf8_lossy(&recv.stdout);
+    assert!(recv_out.contains("Receiving 2 items"));
+    assert!(recv_out.contains("Context saved as"));
+
+    // Second receive with same one-time share code MUST fail (burned!)
+    let replay = run_ctx_env(
+        &vault_receiver,
+        &work_dir,
+        &share_env,
+        &["receive", &share_code],
+        None,
+    );
+    assert_eq!(replay.status.code(), Some(3)); // NotFound
+
+    // 3. Ambiguity guards (Section 9): unresolved 3-word alias and missing file path must NOT silently create contexts
+    let bad_alias = run_ctx_env(&vault_sender, &work_dir, &[], &["red.blue.green"], None);
+    assert_eq!(bad_alias.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&bad_alias.stderr).contains("ctx text"));
+
+    let missing_file = run_ctx_env(&vault_sender, &work_dir, &[], &["report.pdf"], None);
+    assert_eq!(missing_file.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&missing_file.stderr).contains("ctx text"));
+
+    // Explicit `ctx text` override succeeds for file-like literal text!
+    let forced_text = run_ctx_env(&vault_sender, &work_dir, &[], &["text", "report.pdf"], None);
+    assert!(forced_text.status.success());
+
+    // URL capture saves as link
+    let url_cap = run_ctx_env(
+        &vault_sender,
+        &work_dir,
+        &[],
+        &["https://github.com/divagr18/ctx/issues/42?token=secret123"],
+        None,
+    );
+    assert!(url_cap.status.success());
+    let url_alias = String::from_utf8_lossy(&url_cap.stdout)
+        .trim()
+        .strip_prefix("✓ ")
+        .unwrap()
+        .to_string();
+    let url_view = run_ctx_env(&vault_sender, &work_dir, &[], &[&url_alias], None);
+    let url_text = String::from_utf8_lossy(&url_view.stdout);
+    assert!(url_text.contains("[link]"));
+    assert!(url_text.contains("github.com/divagr18/ctx/issues/42"));
+    assert!(!url_text.contains("secret123"));
+}

@@ -52,33 +52,31 @@
   <div class="win">
     <div class="bar">
       <div class="dots"><div class="dot a"></div><div class="dot"></div><div class="dot"></div></div>
-      <div class="wtitle">ctx 0.1.0 · local encrypted vault (windows dpapi + aes-256-gcm)</div>
-      <div class="wtitle">offline</div>
+      <div class="wtitle">ctx 0.1.0 · capture, recall, copy, share</div>
+      <div class="wtitle">local encrypted vault</div>
     </div>
-<pre><span class="p">$</span> <span class="cmd">ctx create --alias cedar.glass.orbit</span>
-Created <span class="uri">ctx://cedar.glass.orbit</span> <span class="dim">(id=01958d27-59d0-7000-8000-000000000001)</span>
+<pre><span class="p">$</span> <span class="cmd">ctx "Investigating checkout latency" .\trace.log .\screenshot.png</span>
+<span class="ok">✓</span> <span class="uri">cedar.glass.orbit</span>
 
-<span class="p">$</span> <span class="cmd">"Latency spike on checkout-api; trace attached." | ctx add ctx://cedar.glass.orbit --stdin --node-id note-1</span>
-Added node note-1 <span class="dim">(text/plain, 47 bytes) -> revision 01958d27-59d0-7000-8000-000000000002</span>
+<span class="p">$</span> <span class="cmd">git diff | ctx add</span>
+<span class="ok">✓ Added 1 item to</span> <span class="uri">cedar.glass.orbit</span>
 
-<span class="p">$</span> <span class="cmd">ctx add ctx://cedar.glass.orbit --file .\trace.bin --node-id trace-1 --relation explains --target-node note-1</span>
-Added node trace-1 <span class="dim">(application/octet-stream, 10240 bytes) -> revision 01958d27-59d0-7000-8000-000000000003</span>
+<span class="p">$</span> <span class="cmd">ctx cedar.glass.orbit</span>
 
-<span class="p">$</span> <span class="cmd">ctx inspect ctx://cedar.glass.orbit</span>
-Capsule:    01958d27-59d0-7000-8000-000000000001
-URI:        <span class="uri">ctx://cedar.glass.orbit</span>   <span class="dim">Fallback: CTX[ctx://cedar.glass.orbit]</span>
-Revision:   01958d27-59d0-7000-8000-000000000003 <span class="dim">(local #3)</span>
-Nodes (2):
-  - [note-1]  (text/plain)               47 bytes (inline)
-  - [trace-1] (application/octet-stream) 10240 bytes (obj-01958d27..., encrypted blob)
-Edges (1):
-  - trace-1 --[explains]--&gt; note-1
+  <span class="uri">cedar.glass.orbit</span>                       <span class="dim">just now</span>
 
-<span class="p">$</span> <span class="cmd">ctx export ctx://cedar.glass.orbit --out .\incident.ctxpack &amp;&amp; ctx verify .\incident.ctxpack</span>
-<span class="ok">VALID .ctxpack:</span> nodes=2 edges=1 objects=1 <span class="dim">graphId=sha256:f267e48675c35097b31315e5f91f0244...</span>
+  [note]  Investigating checkout latency
+  [file]  trace.log                       <span class="dim">14 KB</span>
+  [img]   screenshot.png                  <span class="dim">218 KB</span>
+  [note]  diff --git a/checkout.rs b/checkout.rs
 
-<span class="p">$</span> <span class="cmd">ctx health</span>
-<span class="ok">Vault health: OK</span> <span class="dim">(schema v1, key v1, capsules=1, revisions=3, objects=1, damaged_objects=0)</span></pre>
+  <span class="dim">4 items · 232 KB</span>
+
+<span class="p">$</span> <span class="cmd">ctx copy</span>
+<span class="ok">✓ Copied</span> <span class="uri">cedar.glass.orbit</span> <span class="dim">(2 secrets redacted)</span>
+
+<span class="p">$</span> <span class="cmd">ctx share</span>
+  Ready to share: <span class="uri">amber.velvet.north</span>  <span class="dim">(expires in 10 minutes · one-time encrypted transfer)</span></pre>
   </div>
 </body>
 </html>

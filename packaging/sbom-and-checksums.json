@@ -1,27 +1,27 @@
 {
-  "generatedAt": "2026-12-18T05:50:06.226Z",
+  "generatedAt": "2026-12-18T06:08:44.660Z",
   "protocolVersion": "1.0",
-  "dependencyCount": 170,
+  "dependencyCount": 184,
   "binaries": [
     {
       "file": "target/release/ctx.exe",
-      "sha256": "61740242baf2e33b0fe432f0a59915358edab44dbf7c77475d4171f972ee5ca9"
+      "sha256": "42d71c1fc93e5343a6123ffd0dbfc0818a96eed8e27f0f161b0ca706b74a27fb"
     },
     {
       "file": "target/release/ctx-daemon.exe",
-      "sha256": "b57eb7c8eb9c59b4000b224339cd5dd45c657ea8b445e410ca63a6e708f4455e"
+      "sha256": "d7a8d5b72f67b6ed23e28f67429f6f469d0963e6ac9cdf2e445147436135eec2"
     },
     {
       "file": "target/release/ctx-mcp.exe",
-      "sha256": "7257f31310dd92e8e7acb418e6480c5d35fccf3556923847c8f338ff8aedb1f1"
+      "sha256": "f61b581744ab56eba2bdbe4bff243b9db8bd34a36439d9b250cdfae703899686"
     },
     {
       "file": "target/release/ctx-native-host.exe",
-      "sha256": "72ed614610aefbe710d226968591a9fd59eb3cfdcd6903422f32c1475675d392"
+      "sha256": "419607696073b6d79920b4d95492d675f44683d16e74afde16ab5fe6dd1b764a"
     },
     {
       "file": "target/release/ctx-conformance-rs.exe",
-      "sha256": "ca7d4464b1f230f9081239c75ec4ca2c2a9ee62b46f87a71add56e132294831b"
+      "sha256": "8688f111892acfe36a73f4946cf6877047eb4277009dc3243c16ab6976a31ce7"
     }
   ],
   "packages": [
@@ -198,6 +198,16 @@
     {
       "name": "crossbeam-utils",
       "version": "0.8.23",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "crossterm",
+      "version": "0.28.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "crossterm_winapi",
+      "version": "0.9.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
@@ -442,7 +452,17 @@
     },
     {
       "name": "linux-raw-sys",
+      "version": "0.4.15",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "linux-raw-sys",
       "version": "0.12.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "lock_api",
+      "version": "0.4.14",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
@@ -483,6 +503,16 @@
     {
       "name": "opaque-debug",
       "version": "0.3.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "parking_lot",
+      "version": "0.12.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "parking_lot_core",
+      "version": "0.9.12",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
@@ -556,6 +586,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
+      "name": "redox_syscall",
+      "version": "0.5.18",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
       "name": "regex",
       "version": "1.13.2",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
@@ -577,12 +612,22 @@
     },
     {
       "name": "rustix",
+      "version": "0.38.44",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "rustix",
       "version": "1.1.6",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
       "name": "rustversion",
       "version": "1.0.23",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "scopeguard",
+      "version": "1.2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
@@ -613,6 +658,16 @@
     {
       "name": "shlex",
       "version": "2.0.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "signal-hook",
+      "version": "0.3.18",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "signal-hook-mio",
+      "version": "0.2.5",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
@@ -748,6 +803,21 @@
     {
       "name": "wasm-bindgen-shared",
       "version": "0.2.130",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "winapi",
+      "version": "0.3.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "winapi-i686-pc-windows-gnu",
+      "version": "0.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "name": "winapi-x86_64-pc-windows-gnu",
+      "version": "0.4.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {

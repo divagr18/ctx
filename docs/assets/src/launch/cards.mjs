@@ -5,20 +5,20 @@
 export const COPY = {
   heroH1: ['Three words', 'to move all', 'your context', 'anywhere'],
   subhead:
-    'Pack your **notes, files, logs, and browser tabs** into one encrypted local capsule with a **3-word address**. Pass those three words to your **terminal, Claude, Cursor, browser, or another PC** and your whole working context moves with you.',
+    'Save your **notes, files, diffs, and screenshots** in one command under a **3-word address**. Recall, copy with auto-redaction, or share to **Claude, Cursor, your browser, or another PC**.',
   url: 'github.com/divagr18/ctx',
-  install: 'ctx create',
+  install: 'ctx "bug" trace.log',
   codeFile: 'ctx.sh',
   codeLines: [
-    '# 1. pack notes, logs & files into a 3-word capsule',
-    '$ ctx create --alias cedar.glass.orbit',
-    '$ ctx add cedar.glass.orbit --file ./trace.log',
+    '# Save anything.',
+    '$ ctx "Investigating a bug" trace.log screenshot.png',
+    '# ✓ cedar.glass.orbit',
     '',
-    '# 2. open that exact context in CLI, MCP, or another PC',
-    '$ ctx inspect cedar.glass.orbit',
-    '$ ctx export cedar.glass.orbit --out bug.ctxpack',
+    '# Add anything.',
+    '$ git diff | ctx add',
     '',
-    '# encrypted locally. secrets scrubbed automatically.',
+    '# Take it anywhere.',
+    '$ ctx copy   # or: ctx share',
   ],
 };
 
@@ -81,7 +81,7 @@ const leftColumn = `
     ${brand()}
     <h1>${esc(COPY.heroH1[0])}<br>${esc(COPY.heroH1[1])}<br><span>${esc(COPY.heroH1[2])}<br>${esc(COPY.heroH1[3])}<span class="period">.</span></span></h1>
     <p>${emphasis(COPY.subhead)}</p>
-    <div class="meta">${urlLink(16)}<code>ctx create</code></div>
+    <div class="meta">${urlLink(16)}<code>ctx "note" trace.log</code></div>
   </div>`;
 
 const canvasJob = (fn, opts) => ({
@@ -196,7 +196,7 @@ function ditherBanner(v) {
   .bcol .meta svg { margin-left:${Math.round(v.meta * 0.6)}px; color:var(--accent); }
   .bcol .meta code { font-family:var(--mono); text-transform:none; color:#8f8f8f; letter-spacing:0; }
   .bcol .meta code::before { content:'$ '; color:#555; }`;
-  const meta = `<div class="meta">${urlLink(v.meta + 3)}${v.install === false ? '' : `<code>ctx create</code>`}</div>`;
+  const meta = `<div class="meta">${urlLink(v.meta + 3)}${v.install === false ? '' : `<code>ctx "note" trace.log</code>`}</div>`;
   const body = `
   <div class="stage s">
     <canvas class="art" id="art"></canvas>

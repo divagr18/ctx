@@ -1,14 +1,14 @@
 # User & Testing Guide
 
-This guide walks you through testing every installed component of `ctx` hands-on on Windows (or
-Linux) and using it day-to-day across your CLI, AI agents (`ctx-mcp`), local daemon (`ctx-daemon`),
-browser extension, and portable `.ctxpack` bundles.
+This guide walks you through using `ctx` day-to-day in under 2 minutes, then testing the installed
+AI agent MCP server (`ctx-mcp`), local daemon (`ctx-daemon`), browser extension, and portable
+`.ctxpack` / `.ctxbackup` tools.
 
 ---
 
 ## 1. Verify your installation
 
-Open any PowerShell terminal and verify the 4 installed executables resolve on `PATH`:
+Open any PowerShell terminal and check that all 4 executables resolve on `PATH`:
 
 ```powershell
 Get-Command ctx, ctx-daemon, ctx-mcp, ctx-native-host | Select-Object Name, Source
@@ -16,91 +16,105 @@ ctx --version
 ctx health
 ```
 
-By default, `ctx` stores your encrypted vault at `%LOCALAPPDATA%\ctx\vault` using Windows DPAPI
-(`CryptProtectData`). To run isolated experiments without touching your personal vault, pass
-`--vault <dir>` (or set `$env:CTX_VAULT_DIR`).
+By default, `ctx` stores your encrypted vault at `%LOCALAPPDATA%\ctx\vault` using Windows DPAPI.
+To experiment in an isolated sandbox without touching your personal vault, set `$env:CTX_VAULT_DIR`
+(or pass `--vault <dir>`).
 
 ---
 
-## 2. Full hands-on testing flow (5 minutes)
+## 2. Everyday 2-minute hands-on flow
 
-Run this copy-pasteable PowerShell flow to test the entire local lifecycle in a clean sandbox vault:
+Copy and paste this into PowerShell to try capture, recall, append, copy (with secret redaction),
+link, share/receive, find, undo, trash, and the interactive picker:
 
 ```powershell
 $demo = Join-Path $env:TEMP "ctx-playground"
 New-Item -ItemType Directory -Force -Path $demo | Out-Null
-$vault = Join-Path $demo "vault"
+$env:CTX_VAULT_DIR = Join-Path $demo "vault"
+Set-Location $demo
 
-# 1. Create a capsule with a readable 3-word alias
-$cap = (ctx --vault $vault create --alias cedar.glass.orbit --json | ConvertFrom-Json)
-$cap
+# Create sample files
+"ERROR 504 timeout on /checkout`nkey=AKIAIOSFODNN7EXAMPLE" | Set-Content .\trace.log
+[System.IO.File]::WriteAllBytes(".\screenshot.png", [byte[]](1..512 | ForEach-Object { $_ % 251 }))
 
-# 2. Add a text note (including a synthetic secret to verify encryption at rest)
-"Checkout latency 420ms. Synthetic key: AKIAIOSFODNN7EXAMPLE" |
-  ctx --vault $vault add $cap.uri --stdin --node-id incident-note
+# 1. Save anything (returns a 3-word address and sets it active for this directory)
+ctx "Investigating checkout latency" .\trace.log .\screenshot.png
 
-# 3. Add a binary attachment (>4 KiB so it offloads into an AEAD-encrypted blob)
-$bin = Join-Path $demo "trace.bin"
-[System.IO.File]::WriteAllBytes($bin, [byte[]](1..8192 | ForEach-Object { $_ % 251 }))
-ctx --vault $vault add $cap.uri --file $bin --node-id trace-1 --relation explains --target-node incident-note
+# 2. Add more without repeating the address
+ctx add "Found the retry bug"
+"diff --git a/checkout.rs b/checkout.rs`n+retry()" | ctx add
 
-# 4. Inspect nodes, edges, provenance, safe previews, and revision history
-ctx --vault $vault inspect $cap.uri --history
+# 3. Recall by typing the three words (replace with the 3 words printed above)
+# ctx cedar.glass.orbit
 
-# 5. Prove ZERO plaintext is stored in vault.sqlite on disk!
-$dbBytes = [System.IO.File]::ReadAllBytes((Join-Path $vault "vault.sqlite"))
-$dbText = [System.Text.Encoding]::ASCII.GetString($dbBytes)
-"Plaintext leaked in SQLite? " + $dbText.Contains("AKIAIOSFODNN7EXAMPLE")  # MUST be False!
+# 4. Copy privacy-filtered Markdown to clipboard (AKIAIOSFODNN7EXAMPLE is redacted!)
+ctx copy
+Get-Clipboard
 
-# 6. Read back raw verified bytes of a node
-ctx --vault $vault read $cap.uri incident-note
+# Copy only the ctx:// reference link
+ctx link
+Get-Clipboard
 
-# 7. Tail committed outbox events from cursor 0
-ctx --vault $vault follow $cap.uri --cursor 0
+# 5. Search, undo last change, and share with a temporary 3-word code
+ctx find "checkout"
+ctx undo
+ctx share
 
-# 8. Export a portable .ctxpack bundle, verify it with ctx AND the zero-dependency exit reader
-$pack = Join-Path $demo "incident.ctxpack"
-ctx --vault $vault export $cap.uri --out $pack
-ctx verify $pack
-node "$env:LOCALAPPDATA\ctx\tools\read-ctxpack.mjs" $pack
+# 6. Open the interactive terminal picker (Up/Down, Enter, C Copy, L Link, A Add, ? Help, Q Quit)
+ctx
 
-# 9. Import as a fresh copy (fork) and pin it against retention expiry
-$fork = (ctx --vault $vault import $pack --as-copy --json | ConvertFrom-Json)
-ctx --vault $vault pin $fork.capsuleId
-ctx --vault $vault list
-
-# 10. Create a device-independent encrypted backup & restore into a brand-new vault
-$bak = Join-Path $demo "vault.ctxbackup"
-$restoredVault = Join-Path $demo "restored-vault"
-ctx --vault $vault backup --out $bak --recovery-passphrase "my-strong-recovery-pass"
-ctx --vault $restoredVault restore $bak --recovery-passphrase "my-strong-recovery-pass"
-ctx --vault $restoredVault health
+# Clean up sandbox env var when finished
+Remove-Item Env:CTX_VAULT_DIR
 ```
 
 ---
 
-## 3. Testing `ctx-mcp` (AI Agent MCP Server)
+## 3. Sharing between two vaults or machines
+
+`ctx share` creates an independent, temporary 3-word share code backed by a one-time AES-256-GCM
+encrypted envelope (default TTL: 10 minutes). Once claimed by `ctx receive`, the envelope is burned:
+
+```powershell
+# Sender
+ctx share
+#   Ready to share
+#   amber.velvet.north
+#   Receive with: ctx receive amber.velvet.north
+#   Expires in 10 minutes
+
+# Recipient (can point to a shared folder / sync drive via --relay-dir or CTX_SHARE_DIR)
+ctx receive amber.velvet.north
+```
+
+For portable offline archives that work forever with zero dependencies:
+
+```powershell
+ctx export <alias> --out .\incident.ctxpack
+ctx verify .\incident.ctxpack
+node "$env:LOCALAPPDATA\ctx\tools\read-ctxpack.mjs" .\incident.ctxpack
+ctx import .\incident.ctxpack --as-copy
+```
+
+---
+
+## 4. Testing `ctx-mcp` (AI Agent MCP Server)
 
 `ctx-mcp` speaks standard MCP JSON-RPC 2.0 over stdio and enforces default-deny per-client grants.
 
-### Quick stdio handshake test
-
 ```powershell
-$env:CTX_VAULT_DIR = $vault
 @(
   '{"jsonrpc":"2.0","id":1,"method":"initialize"}'
   '{"jsonrpc":"2.0","method":"notifications/initialized"}'
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
   '{"jsonrpc":"2.0","id":3,"method":"resources/list"}'
 ) -join "`n" | ctx-mcp
-Remove-Item Env:CTX_VAULT_DIR
 ```
 
 Notice:
-- `notifications/initialized` produces **no** JSON-RPC response (per JSON-RPC 2.0 §4.1).
+- `notifications/initialized` produces no response (per JSON-RPC 2.0 §4.1).
 - `resources/list` returns `[]` for an ungranted `CTX_MCP_CLIENT_ID` (strict default-deny).
 
-### Wiring into an MCP host (Claude Desktop, Cursor, Antigravity, etc.)
+Wire into Claude Desktop, Cursor, or any MCP host:
 
 ```json
 {
@@ -117,31 +131,24 @@ Notice:
 
 ---
 
-## 4. Testing `ctx-daemon` (Local Windows Named-Pipe Authority)
+## 5. Testing `ctx-daemon` and the Browser Extension
 
-1. Bootstrap an initial `OwnerUi` session token on a vault:
+### Local Windows named-pipe daemon
 
 ```powershell
-$env:CTX_VAULT_DIR = $vault
 $owner = (ctx-daemon --bootstrap-owner | ConvertFrom-Json)
 $owner
-```
-
-2. Start the local-only Windows named-pipe daemon (binds strictly to your Windows user SID via SDDL; zero network ports opened):
-
-```powershell
 ctx-daemon
 ```
 
-Press `Ctrl+C` to shut it down cleanly.
+`ctx-daemon` binds strictly to your Windows user SID via SDDL with zero network ports opened. Press
+`Ctrl+C` to stop it.
 
----
-
-## 5. Testing the Browser Extension (`apps/browser-ext`)
+### Browser extension (`apps/browser-ext`)
 
 1. Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, and click **Load unpacked**.
-2. Select `D:\ctx\apps\browser-ext\chrome` (for Firefox use `apps/browser-ext/firefox`, for Safari use `apps/browser-ext/safari`).
-3. Click the extension popup on any `http://` or `https://` tab to test explicit selection capture, masked insertion preview, and copy fallback. Incognito and internal `chrome://` tabs are excluded automatically.
+2. Select `D:\ctx\apps\browser-ext\chrome` (or `firefox` / `safari`).
+3. Click the extension popup on any `http://` or `https://` tab to test explicit capture, masked insertion preview, and copy fallback. Incognito and internal browser pages are excluded automatically.
 
 ---
 
@@ -150,37 +157,54 @@ Press `Ctrl+C` to shut it down cleanly.
 From `D:\ctx`:
 
 ```powershell
-# Rust formatting, strict pedantic Clippy, and all 37 integration & audit regression tests
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-
-# TypeScript SDK, browser extension core, mobile companion, and standalone .ctxpack reader (9 tests)
-node --test sdk/ts/src/protocol.test.ts apps/browser-ext/shared/capture-core.test.ts apps/mobile-companion/mobile-client.test.ts tools/export-reader/read-ctxpack.test.mjs
-
-# Cross-language bidirectional conformance (52 Rust <-> TypeScript <-> Rust checks)
-node tests/conformance/run-conformance.mjs
-
-# Regenerate CycloneDX-style SBOM & SHA-256 binary checksums
-node packaging/release-verify.mjs
+npm run test:ts
+npm run conformance
+npm run sbom
 ```
 
 ---
 
-## 7. Daily CLI cheat sheet
+## 7. Command cheat sheet
 
-| Task | Command |
+### Everyday commands
+
+| Command | Action |
 |---|---|
-| Create a capsule | `ctx create` (or `--alias word1.word2.word3`, `--retention ephemeral`) |
-| List active capsules | `ctx list` (add `--archived` to include archived) |
-| Add note from stdin | `"text" \| ctx add <uri> --stdin --node-id <id>` |
-| Add file & link edge | `ctx add <uri> --file <path> --relation <rel> --target-node <id>` |
-| Safe inspect + history | `ctx inspect <uri> --history` |
-| Read raw verified bytes | `ctx read <uri> <node-id>` |
-| Tail outbox changes | `ctx follow [uri] --cursor 0` |
-| Pin / archive / delete | `ctx pin <uri>`, `ctx archive <uri>`, `ctx delete <uri>` |
-| Export / verify / import | `ctx export <uri> --out a.ctxpack`, `ctx verify a.ctxpack`, `ctx import a.ctxpack --as-copy` |
-| Encrypted backup / restore | `ctx backup --out b.ctxbackup --recovery-passphrase <p>`, `ctx restore b.ctxbackup --recovery-passphrase <p>` |
-| Vault integrity check | `ctx health` |
+| `ctx` | Open interactive terminal picker |
+| `ctx "note" file.log` | Capture text, files, URLs, or directories |
+| `ctx .` | Capture current directory (skips `.git`, `target`, `node_modules`) |
+| `git diff \| ctx` | Capture piped output |
+| `ctx <alias>` | View a context |
+| `ctx add ...` / `pipe \| ctx add` | Append to the active context |
+| `ctx use <alias>` | Switch active context for current project |
+| `ctx copy [alias] [--raw]` | Copy privacy-filtered Markdown (`--raw` skips redaction) |
+| `ctx link [alias]` | Copy `ctx://<alias>` |
+| `ctx share [alias] [--ttl 10]` | Create temporary one-time 3-word share code |
+| `ctx receive <code>` | Claim a shared context |
+| `ctx find "query"` | Search across contexts |
+| `ctx undo [alias]` | Undo the last change |
+| `ctx rm <alias> [--permanent]` | Move to trash (or permanently erase) |
+| `ctx text "..."` / `ctx file ...` | Explicit capture overrides |
+
+### Deterministic scripting & vault commands
+
+| Command | Action |
+|---|---|
+| `ctx create [--alias a.b.c] [--retention ephemeral]` | Create an empty capsule |
+| `ctx list [--archived]` | List capsules |
+| `ctx inspect <target> [--history]` | Full graph, provenance, hex preview, and revision log |
+| `ctx read <target> <node-id>` | Stream raw verified payload bytes to stdout |
+| `ctx follow [target] --cursor 0` | Tail committed outbox events |
+| `ctx pin <target> [--unpin]` | Pin against retention expiry |
+| `ctx archive <target> [--unarchive]` | Archive or restore from trash |
+| `ctx export <target> [--out file.ctxpack]` | Export portable `.ctxpack` bundle |
+| `ctx verify <bundle.ctxpack>` | Verify bundle integrity & safety |
+| `ctx import <bundle> --as-copy \| --restore \| --merge <t>` | Import bundle |
+| `ctx backup --out b.ctxbackup --recovery-passphrase <p>` | Create encrypted full-vault backup |
+| `ctx restore b.ctxbackup --recovery-passphrase <p>` | Restore backup into `--vault` |
+| `ctx health` | Run full cryptographic integrity check |
 
 Add `--json` to any command for machine-readable output.

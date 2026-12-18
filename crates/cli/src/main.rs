@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
 mod inspector;
+mod tui;
+mod ux;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -27,11 +29,20 @@ use uuid::Uuid;
 #[cfg(windows)]
 use ctx_store::crypto::DpapiKeyProtector;
 
+use crate::ux::{
+    capsule_title_snippet, classify_smart_arg, clear_active_if_matches, collect_directory_nodes,
+    create_ephemeral_share, default_share_dir, format_bytes, format_relative_time,
+    get_active_context, make_bytes_node, make_text_node, make_url_node, receive_ephemeral_share,
+    render_copy_content, render_quick_view, safe_node_id_from_label, set_active_context,
+    write_to_clipboard, SmartArg,
+};
+
 #[derive(Debug, Parser)]
 #[command(
     name = "ctx",
     version,
-    about = "Universal Context Bus offline CLI (RFC-CTX-001)"
+    about = "Three words to carry your context anywhere",
+    long_about = "Capture text, files, directories, URLs, or piped output under a three-word address.\n\nEveryday commands:\n  ctx                              Open interactive picker\n  ctx \"note\" file.log              Capture anything into a new context\n  ctx .                            Capture the current directory\n  git diff | ctx                   Capture piped output\n  ctx cedar.glass.orbit            View a context\n  ctx add \"note\" / file.patch      Append to the active context\n  ctx use cedar.glass.orbit        Switch active context for this project\n  ctx copy [alias]                 Copy privacy-filtered content\n  ctx link [alias]                 Copy ctx:// reference link\n  ctx share [alias]                Create a temporary 3-word share code\n  ctx receive <code>               Receive a shared context\n  ctx find \"query\"                 Search across contexts\n  ctx undo [alias]                 Undo the last change\n  ctx rm <alias>                   Move a context to trash"
 )]
 struct Cli {
     /// Vault directory path (defaults to %LOCALAPPDATA%\\ctx\\vault).
@@ -47,33 +58,15 @@ struct Cli {
     json: bool,
 
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Create a new empty capsule.
-    Create {
-        /// Optional explicit three-word alias (e.g. cedar.glass.orbit).
-        #[arg(long)]
-        alias: Option<String>,
-
-        /// Retention class: active (default, 30d) or ephemeral (24h).
-        #[arg(long, default_value = "active")]
-        retention: String,
-    },
-
-    /// List capsules in the local vault.
-    List {
-        /// Include archived capsules.
-        #[arg(long)]
-        archived: bool,
-    },
-
-    /// Add a node from stdin or a local file to a capsule.
+    /// Append items or piped input to the active context (or an explicit target).
     Add {
-        /// Target capsule URI (ctx://...) or durable capsule UUID.
-        target: String,
+        /// Items to add (text, files, dirs, URLs) or an explicit target when using flags.
+        args: Vec<String>,
 
         /// Read payload bytes from standard input.
         #[arg(long, conflicts_with = "file")]
@@ -106,6 +99,116 @@ enum Commands {
         /// Optional namespaced extension as `namespace=jsonValue` (repeatable).
         #[arg(long = "ext")]
         extensions: Vec<String>,
+    },
+
+    /// Switch the active context for the current project or directory.
+    Use {
+        /// Context alias (e.g. cedar.glass.orbit), ctx:// URI, or UUID.
+        target: String,
+    },
+
+    /// Copy the active (or specified) context as privacy-filtered Markdown.
+    Copy {
+        /// Optional context alias, ctx:// URI, or UUID (defaults to active context).
+        target: Option<String>,
+
+        /// Copy raw content without redacting secrets or local paths.
+        #[arg(long)]
+        raw: bool,
+    },
+
+    /// Copy only the ctx:// reference link for the active (or specified) context.
+    Link {
+        /// Optional context alias, ctx:// URI, or UUID (defaults to active context).
+        target: Option<String>,
+    },
+
+    /// Share the active (or specified) context via a temporary 3-word code.
+    Share {
+        /// Optional context alias, ctx:// URI, or UUID (defaults to active context).
+        target: Option<String>,
+
+        /// Expiry time in minutes (default: 10).
+        #[arg(long, default_value_t = 10)]
+        ttl: i64,
+
+        /// Optional share rendezvous directory (defaults to `CTX_SHARE_DIR` or local shares).
+        #[arg(long)]
+        relay_dir: Option<PathBuf>,
+    },
+
+    /// Receive a shared context using a temporary 3-word share code.
+    Receive {
+        /// Temporary 3-word share code (e.g. amber.velvet.north).
+        code: String,
+
+        /// Optional share rendezvous directory (defaults to `CTX_SHARE_DIR` or local shares).
+        #[arg(long)]
+        relay_dir: Option<PathBuf>,
+    },
+
+    /// Search across contexts by content, filename, or alias.
+    Find {
+        /// Search query words.
+        #[arg(required = true)]
+        query: Vec<String>,
+    },
+
+    /// Undo the last change on the active (or specified) context.
+    Undo {
+        /// Optional context alias, ctx:// URI, or UUID (defaults to active context).
+        target: Option<String>,
+    },
+
+    /// Move a context to trash (archive), or delete permanently with --permanent.
+    Rm {
+        /// Context alias, ctx:// URI, or UUID.
+        target: String,
+
+        /// Permanently delete instead of moving to trash.
+        #[arg(long)]
+        permanent: bool,
+    },
+
+    /// Explicitly capture literal text (overrides file/alias detection).
+    Text {
+        /// Literal text to capture.
+        #[arg(required = true)]
+        content: Vec<String>,
+
+        /// Optional explicit three-word alias.
+        #[arg(short = 'a', long)]
+        alias: Option<String>,
+    },
+
+    /// Explicitly capture one or more files or directories.
+    File {
+        /// File or directory paths to capture.
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+
+        /// Optional explicit three-word alias.
+        #[arg(short = 'a', long)]
+        alias: Option<String>,
+    },
+
+    /// Create a new empty capsule (deterministic scripting command).
+    Create {
+        /// Optional explicit three-word alias (e.g. cedar.glass.orbit).
+        #[arg(long)]
+        alias: Option<String>,
+
+        /// Retention class: active (default, 30d) or ephemeral (24h).
+        #[arg(long, default_value = "active")]
+        retention: String,
+    },
+
+    /// List capsules in the local vault.
+    #[command(alias = "ls")]
+    List {
+        /// Include archived capsules.
+        #[arg(long)]
+        archived: bool,
     },
 
     /// Inspect a capsule's nodes, edges, provenance, and safe previews.
@@ -174,9 +277,9 @@ enum Commands {
         /// Capsule URI or UUID.
         target: String,
 
-        /// Output .ctxpack path.
+        /// Output .ctxpack path (defaults to <alias>.ctxpack).
         #[arg(long)]
-        out: PathBuf,
+        out: Option<PathBuf>,
 
         /// Specific immutable revision UUID.
         #[arg(long)]
@@ -244,10 +347,21 @@ enum Commands {
 
     /// Run full vault cryptographic and structural integrity verification.
     Health,
+
+    /// Smart positional arguments: capture text/files/dirs/URLs or recall an existing context.
+    #[command(external_subcommand)]
+    Smart(Vec<String>),
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    // clap treats arguments following an external subcommand as opaque.
+    if let Some(Commands::Smart(args)) = &mut cli.command {
+        if args.last().is_some_and(|arg| arg == "--json") {
+            args.pop();
+            cli.json = true;
+        }
+    }
     let json_mode = cli.json;
 
     match run(cli) {
@@ -332,10 +446,9 @@ fn make_protector(passphrase: Option<&str>) -> Box<dyn KeyProtector> {
     }
 }
 
-fn open_vault(cli: &Cli) -> Result<VaultStore, ProtocolError> {
-    let dir = cli.vault.clone().unwrap_or_else(default_vault_dir);
-    let protector = make_protector(cli.passphrase.as_deref());
-    VaultStore::open(dir, protector.as_ref(), VaultConfig::default())
+fn open_vault(vault_dir: &Path, passphrase: Option<&str>) -> Result<VaultStore, ProtocolError> {
+    let protector = make_protector(passphrase);
+    VaultStore::open(vault_dir, protector.as_ref(), VaultConfig::default())
 }
 
 fn resolve_target(
@@ -355,7 +468,6 @@ fn resolve_target(
         return Ok((resolved.capsule_id, rev));
     }
 
-    // Try direct capsule UUID, then shorthand alias in local namespace.
     if store.capsule_exists(trimmed)? {
         let summary = store.get_capsule_summary(trimmed)?;
         let rev = explicit_rev
@@ -371,6 +483,33 @@ fn resolve_target(
     Ok((resolved.capsule_id, rev))
 }
 
+fn resolve_target_or_active(
+    vault_dir: &Path,
+    store: &VaultStore,
+    target: Option<&str>,
+) -> Result<(String, String), ProtocolError> {
+    if let Some(t) = target {
+        return resolve_target(store, t, None);
+    }
+    let active_id = get_active_context(vault_dir, store).ok_or_else(|| {
+        ProtocolError::new(
+            ErrorCode::NotFound,
+            "no active context for this directory. Run `ctx \"your note\"` to create one, or `ctx use <alias>` to select one",
+        )
+    })?;
+    let summary = store.get_capsule_summary(&active_id)?;
+    Ok((summary.id, summary.head_revision))
+}
+
+fn is_context_reference(raw: &str) -> bool {
+    let t = raw.trim();
+    !Path::new(t).exists()
+        && (ux::looks_like_three_word_alias(t)
+            || t.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("ctx://"))
+            || t.starts_with("CTX[")
+            || Uuid::parse_str(t).is_ok())
+}
+
 fn canonical_uri_for(summary: &CapsuleSummary) -> String {
     match &summary.alias {
         Some(a) => format!("ctx://{a}"),
@@ -378,12 +517,18 @@ fn canonical_uri_for(summary: &CapsuleSummary) -> String {
     }
 }
 
+fn display_alias(summary: &CapsuleSummary) -> &str {
+    summary.alias.as_deref().unwrap_or(&summary.id)
+}
+
 fn detect_media_type(path: Option<&Path>) -> String {
     let Some(ext) = path.and_then(|p| p.extension()).and_then(|s| s.to_str()) else {
         return "application/octet-stream".to_string();
     };
     match ext.to_ascii_lowercase().as_str() {
-        "txt" => "text/plain",
+        "txt" | "log" | "patch" | "diff" | "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs"
+        | "py" | "go" | "c" | "h" | "cpp" | "hpp" | "java" | "cs" | "sh" | "ps1" | "bat"
+        | "sql" | "yaml" | "yml" | "toml" | "ini" | "cfg" | "env" => "text/plain",
         "md" | "markdown" => "text/markdown",
         "json" => "application/json",
         "html" | "htm" => "text/html",
@@ -393,6 +538,7 @@ fn detect_media_type(path: Option<&Path>) -> String {
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
         "gif" => "image/gif",
+        "svg" => "image/svg+xml",
         "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }
@@ -422,12 +568,608 @@ fn parse_extensions(raw_exts: &[String]) -> Result<Option<BTreeMap<String, Value
     Ok(Some(map))
 }
 
+fn read_piped_stdin() -> Result<Option<Vec<u8>>, ProtocolError> {
+    if io::stdin().is_terminal() {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    io::stdin()
+        .read_to_end(&mut buf)
+        .map_err(|e| ProtocolError::new(ErrorCode::InvalidRequest, format!("read stdin: {e}")))?;
+    if buf.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(buf))
+    }
+}
+
+fn build_nodes_from_smart_args(
+    store: &VaultStore,
+    raw_args: &[String],
+    used_ids: &mut BTreeSet<String>,
+    dir_notes: &mut Vec<String>,
+) -> Result<Vec<Node>, ProtocolError> {
+    let mut nodes = Vec::new();
+    for raw in raw_args {
+        if raw.starts_with('-') && !Path::new(raw).exists() {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                format!("unknown option '{raw}'. Run `ctx --help` for usage, or `ctx text -- \"{raw}\"` to save literal text"),
+            ));
+        }
+        match classify_smart_arg(store, raw, false)? {
+            SmartArg::File(path) => {
+                let bytes = fs::read(&path).map_err(|e| {
+                    ProtocolError::new(
+                        ErrorCode::NotFound,
+                        format!("failed reading file '{}': {e}", path.display()),
+                    )
+                })?;
+                let label = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
+                let nid = safe_node_id_from_label(label, used_ids);
+                let mt = detect_media_type(Some(&path));
+                nodes.push(make_bytes_node(nid, &bytes, mt));
+            }
+            SmartArg::Dir(path) => {
+                let res = collect_directory_nodes(&path, used_ids, detect_media_type)?;
+                let count = res.nodes.len();
+                let noun = if count == 1 { "file" } else { "files" };
+                let skipped = if res.skipped_count > 0 {
+                    format!(" ({} skipped)", res.skipped_count)
+                } else {
+                    String::new()
+                };
+                dir_notes.push(format!(
+                    "Captured {count} {noun} ({}) from {}{skipped}",
+                    format_bytes(res.total_bytes),
+                    path.display()
+                ));
+                nodes.extend(res.nodes);
+            }
+            SmartArg::Url(url) => {
+                let nid = safe_node_id_from_label("link", used_ids);
+                nodes.push(make_url_node(nid, &url));
+            }
+            SmartArg::Text(text) => {
+                let nid = safe_node_id_from_label("note", used_ids);
+                nodes.push(make_text_node(nid, &text, "text/plain"));
+            }
+            SmartArg::ExistingContext { .. } => unreachable!(),
+        }
+    }
+    Ok(nodes)
+}
+
+fn create_and_print_capture(
+    vault_dir: &Path,
+    store: &VaultStore,
+    alias: Option<&str>,
+    nodes: Vec<Node>,
+    dir_notes: &[String],
+    json_mode: bool,
+) -> Result<(), ProtocolError> {
+    let item_count = nodes.len();
+    let summary = store.create_capsule(
+        "local:cli",
+        None,
+        "local",
+        alias,
+        nodes,
+        Vec::new(),
+        RetentionClass::Active,
+    )?;
+    set_active_context(vault_dir, &summary.id)?;
+    let uri = canonical_uri_for(&summary);
+    let label = display_alias(&summary);
+
+    if json_mode {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "id": summary.id,
+                "alias": summary.alias,
+                "uri": uri,
+                "headRevision": summary.head_revision,
+                "itemCount": item_count,
+                "active": true,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        for note in dir_notes {
+            println!("{note}");
+        }
+        println!("✓ {label}");
+    }
+    Ok(())
+}
+
+fn handle_no_args(
+    vault_dir: &Path,
+    store: &VaultStore,
+    json_mode: bool,
+) -> Result<(), ProtocolError> {
+    if let Some(stdin_bytes) = read_piped_stdin()? {
+        let mut used = BTreeSet::new();
+        let nid = safe_node_id_from_label("stdin", &mut used);
+        let mt = if std::str::from_utf8(&stdin_bytes).is_ok() {
+            "text/plain".to_string()
+        } else {
+            "application/octet-stream".to_string()
+        };
+        let node = make_bytes_node(nid, &stdin_bytes, mt);
+        return create_and_print_capture(vault_dir, store, None, vec![node], &[], json_mode);
+    }
+
+    if !json_mode && io::stdin().is_terminal() && io::stdout().is_terminal() {
+        return tui::run_interactive_picker(vault_dir, store);
+    }
+
+    let caps = store.list_capsules(false)?;
+    let active_id = get_active_context(vault_dir, store);
+    if json_mode {
+        let items: Vec<Value> = caps
+            .iter()
+            .map(|c| {
+                json!({
+                    "id": c.id,
+                    "alias": c.alias,
+                    "uri": canonical_uri_for(c),
+                    "active": active_id.as_deref() == Some(c.id.as_str()),
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "contexts": items })).unwrap_or_default()
+        );
+    } else if caps.is_empty() {
+        println!("No contexts yet. Run `ctx \"your note\"` or `ctx file.log` to save one.");
+    } else {
+        for c in caps {
+            let mark = if active_id.as_deref() == Some(c.id.as_str()) {
+                "●"
+            } else {
+                " "
+            };
+            let title = store
+                .inspect_capsule(&c.id, None, ReadActivity::Background)
+                .map_or_else(
+                    |_| "Untitled".to_string(),
+                    |m| capsule_title_snippet(store, &m),
+                );
+            let age = format_relative_time(&c.last_user_activity_at);
+            println!("{mark} {:<24} {:<30} {age}", display_alias(&c), title);
+        }
+    }
+    Ok(())
+}
+
+fn handle_smart_args(
+    vault_dir: &Path,
+    store: &VaultStore,
+    args: &[String],
+    json_mode: bool,
+) -> Result<(), ProtocolError> {
+    if args.is_empty() {
+        return handle_no_args(vault_dir, store, json_mode);
+    }
+    if args[0].starts_with('-') && !Path::new(&args[0]).exists() {
+        return Err(ProtocolError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "unknown option '{}'. Run `ctx --help` for usage, or `ctx text -- \"{}\"` to save literal text",
+                args[0], args[0]
+            ),
+        ));
+    }
+
+    // Single positional arg: check Recall (Rule 3) before Capture.
+    if args.len() == 1 {
+        match classify_smart_arg(store, &args[0], true)? {
+            SmartArg::ExistingContext {
+                capsule_id,
+                revision_id,
+            } => {
+                let summary = store.get_capsule_summary(&capsule_id)?;
+                let manifest =
+                    store.inspect_capsule(&capsule_id, Some(&revision_id), ReadActivity::User)?;
+                if json_mode {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "summary": summary,
+                            "uri": canonical_uri_for(&summary),
+                            "manifest": manifest,
+                        }))
+                        .unwrap_or_default()
+                    );
+                } else {
+                    print!("{}", render_quick_view(store, &summary, &manifest));
+                }
+                return Ok(());
+            }
+            SmartArg::File(_) | SmartArg::Dir(_) | SmartArg::Url(_) | SmartArg::Text(_) => {}
+        }
+    }
+
+    let mut used = BTreeSet::new();
+    let mut dir_notes = Vec::new();
+    let nodes = build_nodes_from_smart_args(store, args, &mut used, &mut dir_notes)?;
+
+    create_and_print_capture(vault_dir, store, None, nodes, &dir_notes, json_mode)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_add(
+    vault_dir: &Path,
+    store: &VaultStore,
+    args: &[String],
+    stdin: bool,
+    file: Option<PathBuf>,
+    media_type: Option<String>,
+    node_id: Option<String>,
+    schema_uri: Option<String>,
+    relation: Option<String>,
+    target_node: Option<String>,
+    extensions: &[String],
+    json_mode: bool,
+) -> Result<(), ProtocolError> {
+    let explicit_flag_mode = stdin
+        || file.is_some()
+        || media_type.is_some()
+        || node_id.is_some()
+        || schema_uri.is_some()
+        || relation.is_some()
+        || target_node.is_some()
+        || !extensions.is_empty();
+
+    if explicit_flag_mode {
+        if args.len() > 1 {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                "extra items with --file or --stdin would be ignored. Use positional items instead",
+            ));
+        }
+        let (capsule_id, _) = if let Some(first) = args.first() {
+            resolve_target(store, first, None)?
+        } else {
+            resolve_target_or_active(vault_dir, store, None)?
+        };
+        let summary = store.get_capsule_summary(&capsule_id)?;
+
+        let (bytes, detected_mt) = if stdin {
+            let mut buf = Vec::new();
+            io::stdin().read_to_end(&mut buf).map_err(|e| {
+                ProtocolError::new(ErrorCode::InvalidRequest, format!("read stdin: {e}"))
+            })?;
+            (buf, "text/plain".to_string())
+        } else if let Some(path) = file {
+            let buf = fs::read(&path).map_err(|e| {
+                ProtocolError::new(
+                    ErrorCode::NotFound,
+                    format!("failed reading file '{}': {e}", path.display()),
+                )
+            })?;
+            let mt = detect_media_type(Some(&path));
+            (buf, mt)
+        } else {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                "specify either --stdin or --file <path>",
+            ));
+        };
+
+        let final_mt = media_type.unwrap_or(detected_mt);
+        let nid = node_id.unwrap_or_else(|| format!("n-{}", Uuid::now_v7().simple()));
+        let ext_map = parse_extensions(extensions)?;
+
+        let node = Node {
+            id: nid.clone(),
+            media_type: final_mt.clone(),
+            payload: PayloadDescriptor::Inline {
+                base64: STANDARD.encode(&bytes),
+            },
+            origin: OriginRecord {
+                actor: "local:cli".to_string(),
+                observed_at: Utc::now().to_rfc3339(),
+                authenticated: Some(true),
+                capture_kind: Some(ctx_protocol::manifest::CaptureKind::Verbatim),
+                imported_from: None,
+                extra: BTreeMap::new(),
+            },
+            schema_uri,
+            extensions: ext_map,
+            extra: BTreeMap::new(),
+        };
+
+        let mut ops = vec![CommitOperation::UpsertNode { node }];
+        if let Some(rel) = relation {
+            let target_nid = target_node.ok_or_else(|| {
+                ProtocolError::new(
+                    ErrorCode::InvalidRequest,
+                    "--relation requires --target-node <node-id>",
+                )
+            })?;
+            ops.push(CommitOperation::UpsertEdge {
+                edge: Edge {
+                    id: format!("e-{}", Uuid::now_v7().simple()),
+                    source: nid.clone(),
+                    relation: rel,
+                    target: target_nid,
+                    origin: None,
+                    extensions: None,
+                    extra: BTreeMap::new(),
+                },
+            });
+        } else if target_node.is_some() {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                "--target-node requires --relation <relation>",
+            ));
+        }
+
+        let idem = format!("cli-add-{}", Uuid::now_v7().simple());
+        let committed = store.commit_revision(
+            "local:cli",
+            &capsule_id,
+            &summary.head_revision,
+            &idem,
+            &ops,
+        )?;
+
+        if json_mode {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "capsuleId": capsule_id,
+                    "revision": committed.revision,
+                    "nodeId": nid,
+                    "mediaType": final_mt,
+                    "bytes": bytes.len(),
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            println!(
+                "Added node {nid} ({final_mt}, {} bytes) -> revision {}",
+                bytes.len(),
+                committed.revision
+            );
+        }
+        return Ok(());
+    }
+
+    // Resolve an explicit destination before falling back to project state.
+    let piped = read_piped_stdin()?;
+    let (capsule_id, item_args): (String, &[String]) = match args.split_first() {
+        Some((first, rest)) if is_context_reference(first) => {
+            (resolve_target(store, first, None)?.0, rest)
+        }
+        _ => (resolve_target_or_active(vault_dir, store, None)?.0, args),
+    };
+
+    let summary = store.get_capsule_summary(&capsule_id)?;
+    let existing = store.inspect_capsule(&capsule_id, None, ReadActivity::Background)?;
+    let mut used: BTreeSet<String> = existing.nodes.into_iter().map(|n| n.id).collect();
+    let mut dir_notes = Vec::new();
+    let mut nodes = build_nodes_from_smart_args(store, item_args, &mut used, &mut dir_notes)?;
+
+    if let Some(stdin_bytes) = piped {
+        let nid = safe_node_id_from_label("stdin", &mut used);
+        let mt = if std::str::from_utf8(&stdin_bytes).is_ok() {
+            "text/plain".to_string()
+        } else {
+            "application/octet-stream".to_string()
+        };
+        nodes.push(make_bytes_node(nid, &stdin_bytes, mt));
+    }
+
+    if nodes.is_empty() {
+        return Err(ProtocolError::new(
+            ErrorCode::InvalidRequest,
+            "nothing to add. Pass text, a file path, or pipe stdin into `ctx add`",
+        ));
+    }
+
+    let added_ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
+    let ops: Vec<CommitOperation> = nodes
+        .into_iter()
+        .map(|node| CommitOperation::UpsertNode { node })
+        .collect();
+    let idem = format!("cli-add-{}", Uuid::now_v7().simple());
+    let committed = store.commit_revision(
+        "local:cli",
+        &capsule_id,
+        &summary.head_revision,
+        &idem,
+        &ops,
+    )?;
+
+    let label = display_alias(&summary);
+    if json_mode {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "capsuleId": capsule_id,
+                "alias": summary.alias,
+                "revision": committed.revision,
+                "addedNodes": added_ids,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        for note in dir_notes {
+            println!("{note}");
+        }
+        let n = added_ids.len();
+        let noun = if n == 1 { "item" } else { "items" };
+        println!("✓ Added {n} {noun} to {label}");
+    }
+    Ok(())
+}
+
+fn handle_undo(
+    vault_dir: &Path,
+    store: &VaultStore,
+    target: Option<&str>,
+    json_mode: bool,
+) -> Result<(), ProtocolError> {
+    let (capsule_id, head_rev) = resolve_target_or_active(vault_dir, store, target)?;
+    let summary = store.get_capsule_summary(&capsule_id)?;
+    let current = store.inspect_capsule(&capsule_id, Some(&head_rev), ReadActivity::User)?;
+    let parent_rev = current.parents.first().ok_or_else(|| {
+        ProtocolError::new(
+            ErrorCode::InvalidRequest,
+            format!("nothing to undo on '{}'", display_alias(&summary)),
+        )
+    })?;
+    let parent = store.inspect_capsule(&capsule_id, Some(parent_rev), ReadActivity::User)?;
+
+    let parent_node_ids: BTreeSet<&str> = parent.nodes.iter().map(|n| n.id.as_str()).collect();
+    let current_objs: BTreeSet<(&str, &str, u64)> = current
+        .nodes
+        .iter()
+        .filter_map(|n| match &n.payload {
+            PayloadDescriptor::ObjectRef {
+                object_id,
+                digest,
+                size,
+            } => Some((object_id.as_str(), digest.as_str(), *size)),
+            _ => None,
+        })
+        .collect();
+
+    let mut ops = Vec::new();
+    for edge in &current.edges {
+        ops.push(CommitOperation::RemoveEdge {
+            edge_id: edge.id.clone(),
+        });
+    }
+    for node in &current.nodes {
+        if !parent_node_ids.contains(node.id.as_str()) {
+            ops.push(CommitOperation::RemoveNode {
+                node_id: node.id.clone(),
+            });
+        }
+    }
+    for pnode in &parent.nodes {
+        let mut restored = pnode.clone();
+        if let PayloadDescriptor::ObjectRef {
+            object_id,
+            digest,
+            size,
+        } = &pnode.payload
+        {
+            if !current_objs.contains(&(object_id.as_str(), digest.as_str(), *size)) {
+                let bytes = store.read_payload(&capsule_id, parent_rev, &pnode.id)?;
+                restored.payload = PayloadDescriptor::Inline {
+                    base64: STANDARD.encode(&bytes),
+                };
+            }
+        }
+        ops.push(CommitOperation::UpsertNode { node: restored });
+    }
+    for pedge in &parent.edges {
+        ops.push(CommitOperation::UpsertEdge {
+            edge: pedge.clone(),
+        });
+    }
+
+    let idem = format!("cli-undo-{}", Uuid::now_v7().simple());
+    let committed = store.commit_revision("local:cli", &capsule_id, &head_rev, &idem, &ops)?;
+    let label = display_alias(&summary);
+
+    if json_mode {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "capsuleId": capsule_id,
+                "alias": summary.alias,
+                "revertedFrom": head_rev,
+                "restoredFrom": parent_rev,
+                "revision": committed.revision,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!("✓ Undid last change on {label}");
+    }
+    Ok(())
+}
+
+fn handle_find(
+    store: &VaultStore,
+    query_words: &[String],
+    json_mode: bool,
+) -> Result<(), ProtocolError> {
+    let query = query_words.join(" ");
+    let q_lower = query.to_ascii_lowercase();
+
+    let mut matched_ids = BTreeSet::new();
+    for (cap_id, _) in store.search_fts(&query)? {
+        matched_ids.insert(cap_id);
+    }
+
+    let all_caps = store.list_capsules(false)?;
+    let mut results = Vec::new();
+    for cap in all_caps {
+        let alias_hit = cap
+            .alias
+            .as_deref()
+            .is_some_and(|a| a.to_ascii_lowercase().contains(&q_lower));
+        let mut node_hit = false;
+        let snippet = match store.inspect_capsule(&cap.id, None, ReadActivity::Background) {
+            Ok(m) => {
+                node_hit = m
+                    .nodes
+                    .iter()
+                    .any(|n| n.id.to_ascii_lowercase().contains(&q_lower));
+                capsule_title_snippet(store, &m)
+            }
+            Err(_) => "Untitled".to_string(),
+        };
+        if matched_ids.contains(&cap.id) || alias_hit || node_hit {
+            results.push((cap, snippet));
+        }
+    }
+
+    if json_mode {
+        let items: Vec<Value> = results
+            .iter()
+            .map(|(c, snippet)| {
+                json!({
+                    "id": c.id,
+                    "alias": c.alias,
+                    "uri": canonical_uri_for(c),
+                    "snippet": snippet,
+                    "lastActivity": c.last_user_activity_at,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "query": query, "results": items }))
+                .unwrap_or_default()
+        );
+    } else if results.is_empty() {
+        println!("No contexts matched '{query}'.");
+    } else {
+        for (c, snippet) in results {
+            let age = format_relative_time(&c.last_user_activity_at);
+            println!("  {:<24} {:<34} {age}", display_alias(&c), snippet);
+        }
+    }
+    Ok(())
+}
+
 fn run(cli: Cli) -> Result<(), ProtocolError> {
     let json_mode = cli.json;
+    let vault_dir = cli.vault.clone().unwrap_or_else(default_vault_dir);
 
     // Commands that do not require opening an existing vault first.
     match &cli.command {
-        Commands::Verify { bundle } => {
+        Some(Commands::Verify { bundle }) => {
             let verified = verify_ctxpack(bundle)?;
             let report = summarize_verified_bundle(&verified);
             if json_mode {
@@ -448,16 +1190,15 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
             }
             return Ok(());
         }
-        Commands::Restore {
+        Some(Commands::Restore {
             backup,
             recovery_passphrase,
-        } => {
-            let dir = cli.vault.clone().unwrap_or_else(default_vault_dir);
+        }) => {
             let protector = make_protector(cli.passphrase.as_deref());
             let fast = std::env::var("CTX_TEST_FAST_KDF").as_deref() == Ok("1");
             let restored = VaultStore::restore_encrypted_backup(
                 backup,
-                &dir,
+                &vault_dir,
                 recovery_passphrase,
                 protector.as_ref(),
                 VaultConfig::default(),
@@ -469,7 +1210,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                     "{}",
                     serde_json::to_string_pretty(&json!({
                         "restored": true,
-                        "vaultDir": dir,
+                        "vaultDir": vault_dir,
                         "health": health,
                     }))
                     .unwrap_or_default()
@@ -477,7 +1218,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
             } else {
                 println!(
                     "Restored backup into {} (capsules={}, revisions={}, objects={})",
-                    dir.display(),
+                    vault_dir.display(),
                     health.capsules_checked,
                     health.revisions_checked,
                     health.objects_checked
@@ -488,9 +1229,281 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
         _ => {}
     }
 
-    let store = open_vault(&cli)?;
+    let store = open_vault(&vault_dir, cli.passphrase.as_deref())?;
 
-    match cli.command {
+    let Some(command) = cli.command else {
+        return handle_no_args(&vault_dir, &store, json_mode);
+    };
+
+    match command {
+        Commands::Smart(args) => handle_smart_args(&vault_dir, &store, &args, json_mode)?,
+
+        Commands::Add {
+            args,
+            stdin,
+            file,
+            media_type,
+            node_id,
+            schema_uri,
+            relation,
+            target_node,
+            extensions,
+        } => handle_add(
+            &vault_dir,
+            &store,
+            &args,
+            stdin,
+            file,
+            media_type,
+            node_id,
+            schema_uri,
+            relation,
+            target_node,
+            &extensions,
+            json_mode,
+        )?,
+
+        Commands::Use { target } => {
+            let (capsule_id, _) = resolve_target(&store, &target, None)?;
+            let summary = store.get_capsule_summary(&capsule_id)?;
+            set_active_context(&vault_dir, &capsule_id)?;
+            let label = display_alias(&summary);
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "capsuleId": capsule_id,
+                        "alias": summary.alias,
+                        "uri": canonical_uri_for(&summary),
+                        "active": true,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!("✓ Active context: {label}");
+            }
+        }
+
+        Commands::Copy { target, raw } => {
+            let (capsule_id, rev_id) =
+                resolve_target_or_active(&vault_dir, &store, target.as_deref())?;
+            let summary = store.get_capsule_summary(&capsule_id)?;
+            let (text, redactions) = render_copy_content(&store, &capsule_id, &rev_id, raw)?;
+            write_to_clipboard(&text)?;
+            let label = display_alias(&summary);
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "capsuleId": capsule_id,
+                        "alias": summary.alias,
+                        "copied": true,
+                        "bytes": text.len(),
+                        "redactions": redactions,
+                        "raw": raw,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else if redactions > 0 {
+                let noun = if redactions == 1 { "secret" } else { "secrets" };
+                println!("✓ Copied {label} ({redactions} {noun} redacted)");
+            } else if raw {
+                println!("✓ Copied {label} (raw)");
+            } else {
+                println!("✓ Copied {label}");
+            }
+        }
+
+        Commands::Link { target } => {
+            let (capsule_id, _) = resolve_target_or_active(&vault_dir, &store, target.as_deref())?;
+            let summary = store.get_capsule_summary(&capsule_id)?;
+            let uri = match target
+                .as_deref()
+                .and_then(|t| ctx_protocol::uri::CtxUri::parse_with_fallback(t.trim()).ok())
+            {
+                Some(parsed) => parsed.to_canonical_string(),
+                None => canonical_uri_for(&summary),
+            };
+            write_to_clipboard(&uri)?;
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "capsuleId": capsule_id,
+                        "uri": uri,
+                        "copied": true,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!("✓ Copied {uri}");
+            }
+        }
+
+        Commands::Share {
+            target,
+            ttl,
+            relay_dir,
+        } => {
+            let (capsule_id, revision) =
+                resolve_target_or_active(&vault_dir, &store, target.as_deref())?;
+            let share_dir = relay_dir.unwrap_or_else(default_share_dir);
+            let created = create_ephemeral_share(&store, &capsule_id, &revision, &share_dir, ttl)?;
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "capsuleId": capsule_id,
+                        "shareCode": created.share_code,
+                        "expiresInMinutes": created.expires_in_minutes,
+                        "itemCount": created.item_count,
+                        "envelopePath": created.envelope_path,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!("\n  Ready to share\n");
+                println!("  {}\n", created.share_code);
+                println!("  Receive with: ctx receive {}", created.share_code);
+                println!("  Expires in {} minutes\n", created.expires_in_minutes);
+            }
+        }
+
+        Commands::Receive { code, relay_dir } => {
+            let share_dir = relay_dir.unwrap_or_else(default_share_dir);
+            let recv = receive_ephemeral_share(&store, &code, &share_dir)?;
+            set_active_context(&vault_dir, &recv.capsule.id)?;
+            let label = display_alias(&recv.capsule);
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "senderHost": recv.sender_host,
+                        "itemCount": recv.item_count,
+                        "capsuleId": recv.capsule.id,
+                        "alias": recv.capsule.alias,
+                        "uri": canonical_uri_for(&recv.capsule),
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                let noun = if recv.item_count == 1 {
+                    "item"
+                } else {
+                    "items"
+                };
+                println!(
+                    "\n  Receiving {} {noun} from {}\n",
+                    recv.item_count, recv.sender_host
+                );
+                println!("  ✓ Context saved as {label}\n");
+            }
+        }
+
+        Commands::Find { query } => handle_find(&store, &query, json_mode)?,
+
+        Commands::Undo { target } => {
+            handle_undo(&vault_dir, &store, target.as_deref(), json_mode)?;
+        }
+
+        Commands::Rm { target, permanent } => {
+            let (capsule_id, _) = resolve_target(&store, &target, None)?;
+            let summary = store.get_capsule_summary(&capsule_id)?;
+            let label = display_alias(&summary).to_string();
+            if permanent {
+                store.delete_capsule(&capsule_id)?;
+                clear_active_if_matches(&vault_dir, &capsule_id);
+                if json_mode {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "capsuleId": capsule_id,
+                            "deleted": true,
+                        }))
+                        .unwrap_or_default()
+                    );
+                } else {
+                    println!("✓ Permanently deleted {label}");
+                }
+            } else {
+                store.set_archived(&capsule_id, true)?;
+                clear_active_if_matches(&vault_dir, &capsule_id);
+                if json_mode {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "capsuleId": capsule_id,
+                            "trashed": true,
+                        }))
+                        .unwrap_or_default()
+                    );
+                } else {
+                    println!(
+                        "✓ Moved {label} to trash (restore with `ctx archive --unarchive {label}`)"
+                    );
+                }
+            }
+        }
+
+        Commands::Text { content, alias } => {
+            let text = content.join(" ");
+            let mut used = BTreeSet::new();
+            let nid = safe_node_id_from_label("note", &mut used);
+            let node = make_text_node(nid, &text, "text/plain");
+            create_and_print_capture(
+                &vault_dir,
+                &store,
+                alias.as_deref(),
+                vec![node],
+                &[],
+                json_mode,
+            )?;
+        }
+
+        Commands::File { paths, alias } => {
+            let mut used = BTreeSet::new();
+            let mut dir_notes = Vec::new();
+            let mut nodes = Vec::new();
+            for path in paths {
+                if !path.exists() {
+                    return Err(ProtocolError::new(
+                        ErrorCode::NotFound,
+                        format!("file '{}' not found", path.display()),
+                    ));
+                }
+                if path.is_dir() {
+                    let res = collect_directory_nodes(&path, &mut used, detect_media_type)?;
+                    let count = res.nodes.len();
+                    let noun = if count == 1 { "file" } else { "files" };
+                    dir_notes.push(format!(
+                        "Captured {count} {noun} ({}) from {}",
+                        format_bytes(res.total_bytes),
+                        path.display()
+                    ));
+                    nodes.extend(res.nodes);
+                } else {
+                    let bytes = fs::read(&path).map_err(|e| {
+                        ProtocolError::new(
+                            ErrorCode::NotFound,
+                            format!("failed reading file '{}': {e}", path.display()),
+                        )
+                    })?;
+                    let label = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
+                    let nid = safe_node_id_from_label(label, &mut used);
+                    let mt = detect_media_type(Some(&path));
+                    nodes.push(make_bytes_node(nid, &bytes, mt));
+                }
+            }
+            create_and_print_capture(
+                &vault_dir,
+                &store,
+                alias.as_deref(),
+                nodes,
+                &dir_notes,
+                json_mode,
+            )?;
+        }
+
         Commands::Create { alias, retention } => {
             let ret_class = match retention.as_str() {
                 "ephemeral" => RetentionClass::Ephemeral,
@@ -511,6 +1524,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 Vec::new(),
                 ret_class,
             )?;
+            let _ = set_active_context(&vault_dir, &summary.id);
             let uri = canonical_uri_for(&summary);
             if json_mode {
                 println!(
@@ -530,6 +1544,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 println!("Created {uri} (id={})", summary.id);
             }
         }
+
         Commands::List { archived } => {
             let caps = store.list_capsules(archived)?;
             if json_mode {
@@ -566,120 +1581,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 }
             }
         }
-        Commands::Add {
-            target,
-            stdin,
-            file,
-            media_type,
-            node_id,
-            schema_uri,
-            relation,
-            target_node,
-            extensions,
-        } => {
-            let (capsule_id, _rev) = resolve_target(&store, &target, None)?;
-            let summary = store.get_capsule_summary(&capsule_id)?;
 
-            let (bytes, detected_mt) = if stdin {
-                let mut buf = Vec::new();
-                io::stdin().read_to_end(&mut buf).map_err(|e| {
-                    ProtocolError::new(ErrorCode::InvalidRequest, format!("read stdin: {e}"))
-                })?;
-                (buf, "text/plain".to_string())
-            } else if let Some(path) = file {
-                let buf = fs::read(&path).map_err(|e| {
-                    ProtocolError::new(
-                        ErrorCode::NotFound,
-                        format!("failed reading file '{}': {e}", path.display()),
-                    )
-                })?;
-                let mt = detect_media_type(Some(&path));
-                (buf, mt)
-            } else {
-                return Err(ProtocolError::new(
-                    ErrorCode::InvalidRequest,
-                    "specify either --stdin or --file <path>",
-                ));
-            };
-
-            let final_mt = media_type.unwrap_or(detected_mt);
-            let nid = node_id.unwrap_or_else(|| format!("n-{}", Uuid::now_v7().simple()));
-            let ext_map = parse_extensions(&extensions)?;
-
-            let node = Node {
-                id: nid.clone(),
-                media_type: final_mt.clone(),
-                payload: PayloadDescriptor::Inline {
-                    base64: STANDARD.encode(&bytes),
-                },
-                origin: OriginRecord {
-                    actor: "local:cli".to_string(),
-                    observed_at: Utc::now().to_rfc3339(),
-                    authenticated: Some(true),
-                    capture_kind: Some(ctx_protocol::manifest::CaptureKind::Verbatim),
-                    imported_from: None,
-                    extra: BTreeMap::new(),
-                },
-                schema_uri,
-                extensions: ext_map,
-                extra: BTreeMap::new(),
-            };
-
-            let mut ops = vec![CommitOperation::UpsertNode { node }];
-            if let Some(rel) = relation {
-                let target_nid = target_node.ok_or_else(|| {
-                    ProtocolError::new(
-                        ErrorCode::InvalidRequest,
-                        "--relation requires --target-node <node-id>",
-                    )
-                })?;
-                ops.push(CommitOperation::UpsertEdge {
-                    edge: Edge {
-                        id: format!("e-{}", Uuid::now_v7().simple()),
-                        source: nid.clone(),
-                        relation: rel,
-                        target: target_nid,
-                        origin: None,
-                        extensions: None,
-                        extra: BTreeMap::new(),
-                    },
-                });
-            } else if target_node.is_some() {
-                return Err(ProtocolError::new(
-                    ErrorCode::InvalidRequest,
-                    "--target-node requires --relation <relation>",
-                ));
-            }
-
-            let idem = format!("cli-add-{}", Uuid::now_v7().simple());
-            let committed = store.commit_revision(
-                "local:cli",
-                &capsule_id,
-                &summary.head_revision,
-                &idem,
-                &ops,
-            )?;
-
-            if json_mode {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "capsuleId": capsule_id,
-                        "revision": committed.revision,
-                        "nodeId": nid,
-                        "mediaType": final_mt,
-                        "bytes": bytes.len(),
-                    }))
-                    .unwrap_or_default()
-                );
-            } else {
-                println!(
-                    "Added node {nid} ({final_mt}, {} bytes) -> revision {}",
-                    bytes.len(),
-                    committed.revision
-                );
-            }
-        }
         Commands::Inspect {
             target,
             rev,
@@ -712,6 +1614,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 );
             }
         }
+
         Commands::Read {
             target,
             node_id,
@@ -746,6 +1649,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 })?;
             }
         }
+
         Commands::Follow {
             target,
             cursor,
@@ -782,6 +1686,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 }
             }
         }
+
         Commands::Pin { target, unpin } => {
             let (capsule_id, _) = resolve_target(&store, &target, None)?;
             store.set_pinned(&capsule_id, !unpin)?;
@@ -801,9 +1706,13 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 );
             }
         }
+
         Commands::Archive { target, unarchive } => {
             let (capsule_id, _) = resolve_target(&store, &target, None)?;
             store.set_archived(&capsule_id, !unarchive)?;
+            if !unarchive {
+                clear_active_if_matches(&vault_dir, &capsule_id);
+            }
             if json_mode {
                 println!(
                     "{}",
@@ -820,6 +1729,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 );
             }
         }
+
         Commands::Export {
             target,
             out,
@@ -827,11 +1737,14 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
             exclude_nodes,
         } => {
             let (capsule_id, rev_id) = resolve_target(&store, &target, rev.as_deref())?;
+            let summary = store.get_capsule_summary(&capsule_id)?;
+            let out_path = out
+                .unwrap_or_else(|| PathBuf::from(format!("{}.ctxpack", display_alias(&summary))));
             let opts = ExportOptions {
                 revision: Some(rev_id),
                 exclude_nodes: exclude_nodes.into_iter().collect::<BTreeSet<_>>(),
             };
-            let report = export_ctxpack(&store, &capsule_id, &out, &opts)?;
+            let report = export_ctxpack(&store, &capsule_id, &out_path, &opts)?;
             if json_mode {
                 println!(
                     "{}",
@@ -840,7 +1753,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
             } else {
                 println!(
                     "Exported {} ({} nodes, {} edges, {} bundled objects, graphId=sha256:{})",
-                    out.display(),
+                    out_path.display(),
                     report.node_count,
                     report.edge_count,
                     report.bundled_objects,
@@ -848,6 +1761,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 );
             }
         }
+
         Commands::Import {
             bundle,
             as_copy,
@@ -870,6 +1784,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
             };
 
             let report = import_ctxpack(&store, &bundle, mode, "local", alias.as_deref())?;
+            let _ = set_active_context(&vault_dir, &report.capsule.id);
             let uri = canonical_uri_for(&report.capsule);
             if json_mode {
                 println!(
@@ -891,9 +1806,11 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 );
             }
         }
+
         Commands::Delete { target } => {
             let (capsule_id, _) = resolve_target(&store, &target, None)?;
             store.delete_capsule(&capsule_id)?;
+            clear_active_if_matches(&vault_dir, &capsule_id);
             if json_mode {
                 println!(
                     "{}",
@@ -907,6 +1824,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 println!("Deleted capsule {capsule_id}");
             }
         }
+
         Commands::Backup {
             out,
             recovery_passphrase,
@@ -926,6 +1844,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 println!("Created encrypted backup at {}", out.display());
             }
         }
+
         Commands::Health => {
             let report = store.verify_vault()?;
             let ok = report.damaged_objects.is_empty() && report.damaged_revisions.is_empty();
@@ -954,6 +1873,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                 ));
             }
         }
+
         Commands::Verify { .. } | Commands::Restore { .. } => unreachable!(),
     }
 
