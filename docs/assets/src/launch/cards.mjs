@@ -273,12 +273,67 @@ function readmeBanner(theme) {
   return { css, body, script: `Art.torus(document.getElementById('art'), { ...${JSON.stringify(art)}, k: K });` };
 }
 
+function socialPreviewTorus() {
+  const bg = '#080808';
+  const ink = '#f5f3ef';
+  const sub = '#b8b4ad';
+  const comment = '#7d7a74';
+  const hot = '#ff6b42';
+  const css = `
+    html, body, .stage { background:${bg}; }
+    .s { width:1280px; height:640px; }
+    .bcol { position:absolute; left:88px; top:50%; transform:translateY(-50%); color:${ink}; z-index:5; }
+    .bcol .brand { font-size:44px; letter-spacing:-.03em; color:${ink}; }
+    .bcol h1 { font:700 54px/1.08 var(--display); letter-spacing:-.025em; margin:26px 0 30px; color:${ink}; }
+    .bcol h1 > span { color:${sub}; }
+    .bcol code { display:block; font:500 19px/1.68 var(--mono); white-space:pre; }
+    .bcol code .p { color:${sub}; }
+    .bcol code .c { color:${comment}; }
+    .bcol b { color:${hot}; font-weight:500; }
+    .bcol .meta { display:flex; align-items:center; gap:18px; margin-top:34px; font:500 14px var(--mono); letter-spacing:.04em; text-transform:uppercase; color:${sub}; }
+    .bcol .meta > span { display:flex; align-items:center; color:${ink}; }
+    .bcol .meta svg { margin-left:7px; color:${hot}; }
+    .bcol .meta .sep { color:#4a4845; }
+  `;
+  const body = `
+    <div class="stage s">
+      <canvas class="art" id="art"></canvas>
+      <div class="bcol">
+        ${brand()}
+        <h1>Move your context<br><span>anywhere in three words<b>.</b></span></h1>
+        <code><span class="p">$</span> ctx "Checkout bug" trace.log  <span class="p">-&gt;</span> <b>cedar.glass.orbit</b></code>
+        <code><span class="p">$</span> ctx <b>cedar.glass.orbit</b>         <span class="c"># recall &amp; copy</span></code>
+        <code><span class="p">$</span> ctx <b>share</b>                     <span class="c"># encrypted transfer</span></code>
+        <div class="meta">${urlLink(15)}<span class="sep">·</span>LOCAL-FIRST<span class="sep">·</span>E2EE<span class="sep">·</span>CLI · MCP</div>
+      </div>
+    </div>`;
+  const art = {
+    W: 1280,
+    H: 640,
+    cx: 992,
+    cy: 320,
+    scale: 165,
+    rings: 108,
+    segments: 32,
+    angle: 0.5,
+    clock: 9.4,
+    bg,
+    light: false,
+  };
+  return {
+    css,
+    body,
+    script: `Art.torus(document.getElementById('art'), { ...${JSON.stringify(art)}, k: K });`,
+  };
+}
+
 export function jobs() {
   const out = [];
   const add = (dir, name, w, h, k, def) => out.push({ out: dir ? `${dir}/${name}` : name, w, h, k, ...def });
 
   add('', 'banner-dark.png', 1200, 380, 2, readmeBanner('dark'));
   add('', 'banner-light.png', 1200, 380, 2, readmeBanner('light'));
+  add('', 'social-preview.png', 1280, 640, 1, socialPreviewTorus());
 
   for (const o of LAUNCH) {
     const def = { css: LEFT_CSS + (o.css ?? ''), body: `<div class="stage s">${o.body}${o.extra ?? ''}${leftColumn}</div>`, script: o.script };

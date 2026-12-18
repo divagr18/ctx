@@ -20,7 +20,7 @@ jobs:
       matrix:
         include:
           - { target: x86_64-pc-windows-msvc, os: windows-latest, native_smoke: true }
-          - { target: aarch64-pc-windows-msvc, os: windows-latest, native_smoke: false }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, native_smoke: true }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, native_smoke: true }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, native_smoke: true }
           - { target: aarch64-apple-darwin, os: macos-14, native_smoke: true }
@@ -89,9 +89,15 @@ jobs:
             for b in ctx ctx-mcp ctx-native-host; do
               cp "target/${{ matrix.target }}/dist/$b" "dist/$cust/"
               chmod 0755 "dist/$cust/$b"
+              if [ "$RUNNER_OS" = macOS ]; then
+                codesign --force --sign - "dist/$cust/$b"
+              fi
             done
             cp "target/${{ matrix.target }}/dist/ctx-share-server" "dist/$oper/"
             chmod 0755 "dist/$oper/ctx-share-server"
+            if [ "$RUNNER_OS" = macOS ]; then
+              codesign --force --sign - "dist/$oper/ctx-share-server"
+            fi
             tar -C dist -czf "dist/$cust.tar.gz" "$cust"
             tar -C dist -czf "dist/$oper.tar.gz" "$oper"
             (cd dist && sha256sum "$cust.tar.gz" > "$cust.tar.gz.sha256" && sha256sum "$oper.tar.gz" > "$oper.tar.gz.sha256")
