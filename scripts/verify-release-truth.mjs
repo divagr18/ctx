@@ -25,12 +25,12 @@ const targets = [
   },
   {
     name: 'raw-windows-installer',
-    url: `https://raw.githubusercontent.com/${repoSlug}/main/packaging/install.ps1`,
+    url: `https://raw.githubusercontent.com/${repoSlug}/main/install.ps1`,
     expect: 'script',
   },
   {
     name: 'raw-posix-installer',
-    url: `https://raw.githubusercontent.com/${repoSlug}/main/packaging/install.sh`,
+    url: `https://raw.githubusercontent.com/${repoSlug}/main/install.sh`,
     expect: 'script',
   },
   {

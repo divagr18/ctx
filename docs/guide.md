@@ -14,6 +14,9 @@ The MCP server, daemon and browser host are only needed for their respective int
 
 ### The interactive Composer
 
+Press **F1** for a quick guide, even while writing. **Esc** returns to your draft.
+You can also type `/help` in an empty editor. Use Page Up and Page Down in shorter windows.
+
 Start with a note and press **Enter**. Its new address appears at the top. Keep typing to append to
 that address. Use **Ctrl+N** or `/new` for a separate context. The project selection changes when
 you save the new context. **Ctrl+F** or `/find` opens recent contexts with fuzzy title and alias search.
@@ -32,7 +35,7 @@ you save the new context. **Ctrl+F** or `/find` opens recent contexts with fuzzy
 | `/doctor`, `/connect`, `/settings` | Check vault integrity, view manual MCP setup, or inspect the saved sharing configuration. |
 | `/theme`, `/help`, `/quit` | Change session accent, see shortcuts or leave. |
 
-Use **Esc** to back out of a menu or leave an empty editor. With a draft, press Esc twice to discard.
+Use **Esc** or **Ctrl+C** to back out of a menu or leave an empty editor. With a draft, press Esc twice to discard.
 **Ctrl+D** exits, with a second press required to discard a draft. Save a draft before switching
 contexts or sending a snapshot. The sender and receiver use the regular terminal prompts after
 handoff. Run `ctx` again to return. Piped input and `ctx --json` skip the Composer.

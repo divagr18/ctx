@@ -129,6 +129,7 @@ enum Mode {
     Share,
     Theme,
     History,
+    Help,
     Read(&'static str),
     Confirm(Action),
 }
@@ -197,6 +198,9 @@ struct Composer<'a> {
     status: String,
     accent: Color,
     exit: Option<Action>,
+    discard_key: Option<KeyCode>,
+    page_rows: usize,
+    last_scroll: usize,
 }
 
 impl<'a> Composer<'a> {
@@ -221,7 +225,15 @@ impl<'a> Composer<'a> {
                 b: 58,
             },
             exit: None,
+            discard_key: None,
+            page_rows: 1,
+            last_scroll: 0,
         };
+        if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+            || std::env::var("CLICOLOR").as_deref() == Ok("0")
+        {
+            app.accent = Color::Reset;
+        }
         if let Some(id) = get_active_context(vault, store) {
             app.load(&id)?;
         }
@@ -336,6 +348,7 @@ impl<'a> Composer<'a> {
         self.query = Editor::default();
         self.cursor = 0;
         self.items.clear();
+        self.discard_key = None;
         self.status.clear();
         self.mode = mode;
     }
@@ -538,20 +551,7 @@ impl<'a> Composer<'a> {
                 .map(|(s, c)| (s.into(), "session accent".into(), Choice::Color(c)))
                 .collect();
             }
-            Help => {
-                self.detail = [
-                    "Enter saves to the context shown above.",
-                    "Ctrl+J inserts a new line. Bracketed paste is literal.",
-                    "/ opens commands. @ browses files at a word boundary.",
-                    "Type // or @@ for a literal prefix.",
-                    "Ctrl+F finds contexts. Ctrl+N starts a new one.",
-                    "Backspace on an empty note detaches the last file.",
-                    "Esc returns. Ctrl+D exits. Ctrl+C cancels.",
-                    "Confirming a transfer returns to the regular CLI.",
-                ]
-                .join("\n");
-                self.enter(Mode::Read("Keyboard shortcuts"));
-            }
+            Help => self.enter(Mode::Help),
             Quit | Receive => {
                 self.require_saved()?;
                 self.exit = Some(action);
@@ -603,7 +603,12 @@ impl<'a> Composer<'a> {
                 self.require_saved()?;
                 self.load(&id)?;
                 self.enter(Mode::Write);
-                set_active_context(self.vault, &id)?;
+                if let Err(e) = set_active_context(self.vault, &id) {
+                    self.status = format!(
+                        "Opened here only. Could not set project default: {}",
+                        e.message
+                    );
+                }
             }
             Choice::Revision(rev) => {
                 let cap = self.active()?;
@@ -635,14 +640,36 @@ impl<'a> Composer<'a> {
         let code = key.code;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let write = self.mode == Mode::Write;
-        if key.kind == KeyEventKind::Repeat && matches!(code, Enter | Tab | Esc) {
+        let quit = ctrl && code == Char('d');
+        let cancel = code == Esc || ctrl && code == Char('c');
+        if key.kind == KeyEventKind::Repeat
+            && (quit || cancel || matches!(code, Enter | Tab | KeyCode::F(1)))
+        {
             return Ok(());
         }
-        let old_status = std::mem::take(&mut self.status);
-        if ctrl && matches!(code, Char('c' | 'd')) || write && code == Esc {
-            if self.pending() && !old_status.starts_with("Discard draft?") {
-                self.status = "Discard draft? Repeat to discard, or keep typing".into();
-            } else if code == Esc && self.pending() {
+        let armed = self.discard_key.take();
+        self.status.clear();
+        if code == KeyCode::F(1) && write {
+            return self.run_action(Action::Help);
+        }
+        if self.mode == Mode::Help && matches!(code, KeyCode::F(1) | Char('q')) || cancel && !write
+        {
+            self.enter(Mode::Write);
+            return Ok(());
+        }
+        if quit && !write && self.pending() {
+            self.enter(Mode::Write);
+        }
+        if quit || cancel {
+            if self.pending() && armed != Some(code) {
+                self.discard_key = Some(code);
+                self.status = match code {
+                    Esc => "Discard draft? Press Esc again.",
+                    Char('c') => "Discard draft? Press Ctrl+C again.",
+                    _ => "Quit without saving? Press Ctrl+D again.",
+                }
+                .into();
+            } else if cancel && self.pending() {
                 self.draft = Editor::default();
                 self.attachments.clear();
             } else {
@@ -650,14 +677,16 @@ impl<'a> Composer<'a> {
             }
             return Ok(());
         }
-        if code == Esc {
-            self.enter(Mode::Write);
-            return Ok(());
-        }
-        if matches!(self.mode, Mode::Read(_) | Mode::Confirm(_)) {
+        if matches!(self.mode, Mode::Help | Mode::Read(_) | Mode::Confirm(_)) {
             match code {
                 Up => self.cursor = self.cursor.saturating_sub(1),
-                Down => self.cursor = (self.cursor + 1).min(self.detail.chars().count()),
+                Down => self.cursor = (self.cursor + 1).min(self.last_scroll),
+                KeyCode::PageUp => self.cursor = self.cursor.saturating_sub(self.page_rows),
+                KeyCode::PageDown => {
+                    self.cursor = (self.cursor + self.page_rows).min(self.last_scroll);
+                }
+                KeyCode::Home => self.cursor = 0,
+                KeyCode::End => self.cursor = self.last_scroll,
                 Enter => {
                     if let Mode::Confirm(a) = self.mode {
                         self.confirm(a)?;
@@ -730,11 +759,13 @@ impl<'a> Composer<'a> {
         match event {
             Event::Key(k) if k.kind != KeyEventKind::Release => self.key(k)?,
             Event::Paste(text) if self.mode == Mode::Write => {
+                self.discard_key = None;
                 self.draft
                     .insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
                 self.status.clear();
             }
             Event::Paste(text) if !self.items.is_empty() => {
+                self.discard_key = None;
                 self.query.insert(text.trim());
                 self.cursor = 0;
             }
@@ -752,9 +783,22 @@ pub fn run(vault: &Path, store: &VaultStore) -> Result<()> {
         let mut out = io::BufWriter::new(io::stdout());
         execute!(out, EnterAlternateScreen, EnableBracketedPaste, Hide).map_err(io_error)?;
         loop {
-            app.draw(&mut out, terminal::size().map_err(io_error)?)
-                .map_err(io_error)?;
-            if let Err(err) = app.handle(event::read().map_err(io_error)?) {
+            let size = terminal::size().map_err(io_error)?;
+            app.draw(&mut out, size).map_err(io_error)?;
+            let event = event::read().map_err(io_error)?;
+            // Never accept an invisible selection or confirmation while minimized.
+            if (size.0 < 22 || size.1 < 10)
+                && !matches!(
+                    event,
+                    Event::Key(KeyEvent {
+                        code: KeyCode::Esc,
+                        ..
+                    })
+                )
+            {
+                continue;
+            }
+            if let Err(err) = app.handle(event) {
                 app.status = err.message;
             }
             if let Some(action) = app.exit {
@@ -851,8 +895,73 @@ fn clipped(s: &str, width: usize) -> String {
     t
 }
 
+// Keep help usable in a narrow console without splitting a shortcut across lines.
+fn help_lines(width: usize, active: bool) -> Vec<(bool, String)> {
+    type Section<'a> = (&'a str, &'a [(&'a str, &'a str)]);
+    let mut lines = Vec::new();
+    let groups: &[Section] = &[
+        (
+            "Write a note",
+            &[
+                (
+                    "Enter",
+                    if active {
+                        "Add a note to this context"
+                    } else {
+                        "Save a note and get a three-word address"
+                    },
+                ),
+                ("Ctrl+J", "Start a new line"),
+                ("@", "Choose a file to attach"),
+                ("/", "See all commands on an empty line"),
+            ],
+        ),
+        (
+            "Find your work",
+            &[
+                ("Ctrl+F", "Find a context by title or address"),
+                ("Ctrl+N", "Start a separate context"),
+                ("/history", "Browse earlier versions"),
+                ("/undo", "Undo the last change"),
+            ],
+        ),
+        (
+            "Use it elsewhere",
+            &[
+                ("/copy", "Preview text before copying it"),
+                ("/link", "Copy the local address"),
+                ("/share", "Choose how to send a copy"),
+                ("/receive", "Enter a code to receive a context"),
+            ],
+        ),
+    ];
+    for &(title, entries) in groups {
+        if !lines.is_empty() {
+            lines.push((false, String::new()));
+        }
+        lines.push((true, title.to_owned()));
+        for &(key, description) in entries {
+            let mut line = format!("  {key:<11}");
+            for word in description.split_whitespace() {
+                if line.len() + word.len() > width {
+                    lines.push((false, line.trim_end().to_owned()));
+                    line = if width < 32 {
+                        "    ".into()
+                    } else {
+                        " ".repeat(13)
+                    };
+                }
+                line.push_str(word);
+                line.push(' ');
+            }
+            lines.push((false, line.trim_end().to_owned()));
+        }
+    }
+    lines
+}
+
 impl Composer<'_> {
-    fn draw(&self, out: &mut impl Write, (cols, rows): (u16, u16)) -> io::Result<()> {
+    fn draw(&mut self, out: &mut impl Write, (cols, rows): (u16, u16)) -> io::Result<()> {
         let w = usize::from(cols.saturating_sub(4));
         let h = usize::from(rows);
         queue!(out, Hide, MoveTo(0, 0), Clear(ClearType::All))?;
@@ -885,15 +994,38 @@ impl Composer<'_> {
                 )
             },
         );
-        row(0, accent, &format!("◆ ctx   {name}"))?;
+        if self.mode == Mode::Help {
+            let guide = help_lines(w, self.current.is_some());
+            let height = h - 4;
+            self.page_rows = height;
+            self.last_scroll = guide.len().saturating_sub(height);
+            self.cursor = self.cursor.min(self.last_scroll);
+            row(0, accent, "ctx  /  Quick guide")?;
+            for (i, (heading, text)) in guide.iter().skip(self.cursor).take(height).enumerate() {
+                row(i + 2, if *heading { accent } else { normal }, text)?;
+            }
+            let footer = if self.last_scroll == 0 {
+                if w < 40 {
+                    "Esc  Back"
+                } else {
+                    "Esc  Back to your note    Ctrl+D  Quit"
+                }
+            } else if w < 37 {
+                "Esc Back   Up/Down"
+            } else {
+                "Esc  Back    Up/Down  Scroll"
+            };
+            row(h - 1, normal, footer)?;
+            return out.flush();
+        }
+        row(0, accent, &format!("ctx  /  {name}"))?;
         let read = matches!(self.mode, Mode::Confirm(_) | Mode::Read(_));
         let write = self.mode == Mode::Write;
         let prompt = match self.mode {
-            Mode::Write => "❯ ",
             Mode::Commands => "/",
             Mode::Files => "@",
             Mode::Find => "Find  ",
-            _ => "› ",
+            _ => "> ",
         };
         let editor = if write { &self.draft } else { &self.query };
         let width = w - prompt.width() - 1;
@@ -908,9 +1040,9 @@ impl Composer<'_> {
         let top = h - 4 - count;
         let limit = top.saturating_sub(3).max(1);
         let footer = if w < 63 {
-            "/ commands   @ file   ^F find"
+            "/ Menu  @ File  F1 Help"
         } else {
-            "/ Commands   @ File   ^F Find   ^J Newline   Enter Save"
+            "Enter Save   @ File   / Commands   Ctrl+F Find   F1 Help"
         };
         if write {
             if let Some(cap) = &self.current {
@@ -976,7 +1108,10 @@ impl Composer<'_> {
             };
             row(1, accent, title)?;
             let lines = wrap(&self.detail, w);
-            let start = self.cursor.min(lines.len().saturating_sub(limit));
+            self.page_rows = limit;
+            self.last_scroll = lines.len().saturating_sub(limit);
+            self.cursor = self.cursor.min(self.last_scroll);
+            let start = self.cursor;
             for (i, line) in lines.iter().skip(start).take(limit).enumerate() {
                 row(3 + i, normal, line)?;
             }
@@ -984,9 +1119,9 @@ impl Composer<'_> {
                 h - 1,
                 normal,
                 if matches!(self.mode, Mode::Confirm(_)) {
-                    "Enter Confirm   Esc Back   ↑↓ Scroll"
+                    "Enter Confirm   Esc Back   Up/Down Scroll"
                 } else {
-                    "↑↓ Scroll   Esc Back"
+                    "Up/Down Scroll   Esc Back"
                 },
             )?;
         } else {
@@ -1005,7 +1140,7 @@ impl Composer<'_> {
                 row(3, normal, "No matches · Esc to return")?;
             }
             let start = (self.cursor + 1).saturating_sub(limit);
-            let label_width = (w / 2).min(38);
+            let label_width = if w < 42 { w - 2 } else { (w / 2).min(38) };
             for (i, &idx) in hits.iter().skip(start).take(limit).enumerate() {
                 let (label, desc, _) = &self.items[idx];
                 let selected = i + start == self.cursor;
@@ -1014,12 +1149,20 @@ impl Composer<'_> {
                 row(
                     i + 3,
                     if selected { accent } else { normal },
-                    &format!("{} {label}{gap}  {desc}", if selected { "›" } else { " " }),
+                    &format!("{} {label}{gap}  {desc}", if selected { ">" } else { " " }),
                 )?;
             }
-            row(h - 1, normal, "↑↓ Navigate   Enter Choose   Esc Back")?;
+            row(
+                h - 1,
+                normal,
+                if w < 44 {
+                    "Enter Pick  Esc Back"
+                } else {
+                    "Enter Choose   Esc Back   Up/Down Navigate"
+                },
+            )?;
         }
-        row(top, accent, &"─".repeat(w))?;
+        row(top, accent, &"-".repeat(w))?;
         row(h - 2, accent, &self.status)?;
         if !read {
             let skip = (caret + 1).saturating_sub(count);
@@ -1064,6 +1207,88 @@ mod tests {
             press(app, KeyCode::Char(c));
         }
         press(app, KeyCode::Enter);
+    }
+
+    #[test]
+    fn help_fits_a_standard_console_and_wraps_on_narrow_ones() {
+        for width in 18..=100 {
+            let lines = help_lines(width, false);
+            assert!(
+                lines.iter().all(|(_, line)| line.width() <= width),
+                "{width}"
+            );
+            if width >= 56 {
+                assert!(lines.len() <= 20);
+            }
+        }
+        with_app(|app| {
+            type_keys(app, "/help");
+            let mut screen = Vec::new();
+            app.draw(&mut screen, (80, 24)).unwrap();
+            let txt = String::from_utf8(screen).unwrap();
+            for label in [
+                "Write a note",
+                "Find your work",
+                "Use it elsewhere",
+                "Esc  Back",
+            ] {
+                assert!(txt.contains(label));
+            }
+            assert_eq!(app.last_scroll, 0);
+            press(app, KeyCode::Esc);
+            app.draft.insert("unsaved note");
+            press(app, KeyCode::F(1));
+            assert_eq!(app.mode, Mode::Help);
+            app.draw(&mut Vec::new(), (35, 12)).unwrap();
+            assert!(app.last_scroll > 0);
+            press(app, KeyCode::End);
+            press(app, KeyCode::Down);
+            assert_eq!(app.cursor, app.last_scroll);
+            press(app, KeyCode::Up);
+            assert_eq!(app.cursor + 1, app.last_scroll);
+            app.draw(&mut Vec::new(), (80, 24)).unwrap();
+            assert_eq!(app.cursor, 0);
+            press(app, KeyCode::F(1));
+            assert_eq!(app.mode, Mode::Write);
+            assert_eq!(app.draft.text, "unsaved note");
+        });
+    }
+
+    #[test]
+    fn quitting_from_help_shows_the_draft_warning() {
+        with_app(|app| {
+            app.draft.insert("draft");
+            press(app, KeyCode::F(1));
+            app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL))
+                .unwrap();
+            assert_eq!(app.mode, Mode::Write);
+            assert!(app.exit.is_none());
+            assert_eq!(app.draft.text, "draft");
+            let mut out = Vec::new();
+            app.draw(&mut out, (80, 24)).unwrap();
+            assert!(String::from_utf8(out)
+                .unwrap()
+                .contains("Quit without saving?"));
+        });
+    }
+
+    #[test]
+    fn cancel_does_not_confirm_quit_or_drop_a_draft() {
+        with_app(|app| {
+            let ctrl = |c| Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+            app.draft.insert("draft");
+            press(app, KeyCode::F(1));
+            app.handle(ctrl('c')).unwrap();
+            assert_eq!(app.mode, Mode::Write);
+            press(app, KeyCode::Esc);
+            app.handle(ctrl('d')).unwrap();
+            assert!(app.exit.is_none());
+            assert!(app.pending());
+            app.handle(Event::Paste(" more".into())).unwrap();
+            app.handle(ctrl('d')).unwrap();
+            assert!(app.exit.is_none());
+            assert_eq!(app.draft.text, "draft more");
+        });
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Internet Sharing Privacy, Threat Model & Operations Runbook
 
-Companion to `SHARING_IMPLEMENTATION_PLAN.md` (Phases 7 and 13) and `spec/decisions/ADR-009-internet-transfer-transport.md`.
+Companion to `spec/decisions/ADR-009-internet-transfer-transport.md` and `deploy/sharing/README.md`.
 
 ## 1. Trust & Metadata Exposure Matrix
 

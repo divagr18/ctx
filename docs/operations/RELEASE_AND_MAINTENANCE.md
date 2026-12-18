@@ -21,7 +21,7 @@ Before tagging and promoting any release `vX.Y.Z`:
 
 ## 2. Canary Rollout & Stop Criteria
 
-1. **Internal dogfooding:** Install staged archive into an isolated profile (`packaging/install.ps1 -LocalArchive ...` or `packaging/install.sh --local-archive ...`) and run `ctx doctor` + `ctx health`.
+1. **Internal dogfooding:** Install staged archive into an isolated profile (`./install.ps1 -LocalArchive ...` or `./install.sh --local-archive ...`) and run `ctx doctor` + `ctx health`.
 2. **Limited canary:** Publish draft release and verify anonymous download probes (`node scripts/verify-release-truth.mjs`) from outside maintainer credentials.
 3. **Broad promotion:** Promote release and submit version-pinned updates to npm (`@divagr18/ctx`), Homebrew (`divagr18/tap/ctx`), and WinGet (`divagr18.ctx`).
 

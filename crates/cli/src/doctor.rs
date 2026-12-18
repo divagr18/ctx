@@ -751,14 +751,14 @@ pub fn build_update_guidance(manifest_url: Option<&str>) -> UpdateGuidance {
         _ => {
             let cmd = if cfg!(windows) {
                 if let Some(url) = manifest_url {
-                    format!("& .\\packaging\\install.ps1 -ManifestUrl \"{url}\"")
+                    format!("& .\\install.ps1 -ManifestUrl \"{url}\"")
                 } else {
-                    "irm https://raw.githubusercontent.com/divagr18/ctx/main/packaging/install.ps1 | iex".into()
+                    "irm https://raw.githubusercontent.com/divagr18/ctx/main/install.ps1 | iex".into()
                 }
             } else if let Some(url) = manifest_url {
-                format!("sh packaging/install.sh --manifest-url \"{url}\"")
+                format!("sh install.sh --manifest-url \"{url}\"")
             } else {
-                "curl -fsSL https://raw.githubusercontent.com/divagr18/ctx/main/packaging/install.sh | sh".into()
+                "curl -fsSL https://raw.githubusercontent.com/divagr18/ctx/main/install.sh | sh".into()
             };
             UpdateGuidance {
                 current_version,

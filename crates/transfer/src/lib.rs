@@ -2,7 +2,7 @@
 
 //! Internet and trusted-folder snapshot transfer engine for `ctx share` / `ctx receive`.
 //!
-//! Architecture (see `SHARING_IMPLEMENTATION_PLAN.md` and `ADR-009`):
+//! Architecture (see `spec/decisions/ADR-009-internet-transfer-transport.md`):
 //! - [`wordlist`]: Frozen 4,096-word ASCII vocabulary (`ctx-share-v1-4096`).
 //! - [`codes`]: Distinct `PublicSlot` (`1..=4096`), `ShareSecret` (36-bit, redacted `Debug`),
 //!   and `ShareCode` (`word1.word2.word3.word4`).

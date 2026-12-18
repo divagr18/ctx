@@ -908,6 +908,7 @@ fn handle_no_args(
     vault_dir: &Path,
     store: &VaultStore,
     json_mode: bool,
+    plain: bool,
 ) -> Result<(), ProtocolError> {
     if let Some(stdin_bytes) = read_piped_stdin()? {
         let mut used = BTreeSet::new();
@@ -921,7 +922,7 @@ fn handle_no_args(
         return create_and_print_capture(vault_dir, store, None, vec![node], &[], json_mode);
     }
 
-    if !json_mode && io::stdin().is_terminal() && io::stdout().is_terminal() {
+    if !json_mode && !plain && io::stdin().is_terminal() && io::stdout().is_terminal() {
         return tui::run(vault_dir, store);
     }
 
@@ -948,7 +949,11 @@ fn handle_no_args(
     } else {
         for c in caps {
             let mark = if active_id.as_deref() == Some(c.id.as_str()) {
-                "●"
+                if plain {
+                    "*"
+                } else {
+                    "●"
+                }
             } else {
                 " "
             };
@@ -972,7 +977,7 @@ fn handle_smart_args(
     json_mode: bool,
 ) -> Result<(), ProtocolError> {
     if args.is_empty() {
-        return handle_no_args(vault_dir, store, json_mode);
+        return handle_no_args(vault_dir, store, json_mode, false);
     }
     if args[0].starts_with('-') && !Path::new(&args[0]).exists() {
         return Err(ProtocolError::new(
@@ -1751,7 +1756,7 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
     let store = open_vault(&vault_dir, cli.passphrase.as_deref())?;
 
     let Some(command) = cli.command else {
-        return handle_no_args(&vault_dir, &store, json_mode);
+        return handle_no_args(&vault_dir, &store, json_mode, cli.plain);
     };
 
     match command {

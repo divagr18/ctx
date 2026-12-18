@@ -1,5 +1,4 @@
-//! Centralized vault path discovery, platform key protection, and safe legacy migration
-//! (`INSTALL_AND_UX_IMPLEMENTATION_PLAN` Phase 1.2, 1.3, 1.4).
+//! Centralized vault path discovery, platform key protection, and safe legacy migration.
 //!
 //! Every executable (`ctx`, `ctx-mcp`, `ctx-native-host`, `ctx-daemon`) uses this module so
 //! path selection, keyring access, folder-share location, and fail-closed noninteractive
