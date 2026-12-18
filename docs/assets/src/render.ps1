@@ -18,8 +18,8 @@ function Render-Asset($htmlFile, $outFile, $size, $query) {
     Write-Output "wrote $png"
 }
 
+node (Join-Path $here 'launch\render.mjs') banner-
 foreach ($theme in 'dark', 'light') {
-    Render-Asset 'banner.html' "banner-$theme.png" '1280,400' "?theme=$theme"
     Render-Asset 'compare.html' "context-compare-$theme.png" '1280,470' "?theme=$theme"
 }
 Render-Asset 'terminal.html' 'demo-terminal.png' '1280,640' ''

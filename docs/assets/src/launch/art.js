@@ -66,7 +66,7 @@
   }
   function inMarkRect(x, y, index) {
     const [rx, ry, rw, rh] = MARK_RECTS[index];
-    return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+    return x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
   }
 
   const BAYER8 = (() => {
@@ -96,7 +96,7 @@
     const mx = cx - markSize / 2, my = cy - markSize / 2;
     const fadeFrom = o.fadeFrom ?? W * 0.46, fadeTo = o.fadeTo ?? W * 0.66;
 
-    ctx.fillStyle = '#080808';
+    ctx.fillStyle = o.bg ?? '#080808';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     const blobs = o.blobs ?? [
@@ -114,6 +114,8 @@
     }
     const L = (() => { const v = [-0.62, -0.58, 0.53]; const n = Math.hypot(...v); return v.map((c) => c / n); })();
     const TONES = o.tones ?? ['#2c2c2c', '#6f6f6f', '#b9b7b3'];
+    const markColor = o.markColor ?? '#f3f1ee';
+    const floorDotColor = o.floorDotColor ?? '#141414';
 
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
@@ -124,7 +126,7 @@
         if (dMark === 0) {
           // Highlight the bus rail (rect 3) in vermilion #ff5b35!
           const hot = inMarkRect(mu, mv, 3);
-          ctx.fillStyle = hot ? '#ff5b35' : '#f3f1ee';
+          ctx.fillStyle = hot ? '#ff5b35' : markColor;
           ctx.fillRect(px, py, dotPx, dotPx);
           continue;
         }
@@ -147,7 +149,7 @@
         const level = Math.min(TONES.length, base + (t - base > BAYER8[j & 7][i & 7] ? 1 : 0));
         if (level === 0) {
           if (x > fadeFrom && (i + j) % 2 === 0 && o.floorDots !== false) {
-            ctx.fillStyle = '#141414';
+            ctx.fillStyle = floorDotColor;
             ctx.fillRect(px, py, dotPx, dotPx);
           }
           continue;
