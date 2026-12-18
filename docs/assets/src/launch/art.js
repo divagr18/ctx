@@ -149,8 +149,11 @@
         const level = Math.min(TONES.length, base + (t - base > BAYER8[j & 7][i & 7] ? 1 : 0));
         if (level === 0) {
           if (x > fadeFrom && (i + j) % 2 === 0 && o.floorDots !== false) {
-            ctx.fillStyle = floorDotColor;
-            ctx.fillRect(px, py, dotPx, dotPx);
+            const floorFade = smoothstep(fadeFrom, fadeTo, x);
+            if (floorFade > BAYER8[j & 7][i & 7]) {
+              ctx.fillStyle = floorDotColor;
+              ctx.fillRect(px, py, dotPx, dotPx);
+            }
           }
           continue;
         }

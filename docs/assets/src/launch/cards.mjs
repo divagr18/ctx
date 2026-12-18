@@ -241,26 +241,27 @@ const DITHER_BANNERS = [
 function readmeBanner(theme) {
   const light = theme === 'light';
   const bg = light ? '#f7f6f2' : '#080808';
-  const ink = light ? '#111111' : '#f3f1ee';
-  const sub = light ? '#6b6965' : '#b0b0b0';
-  const metaColor = light ? '#262523' : '#dddddd';
-  const codeColor = light ? '#5e5c58' : '#8f8f8f';
-  const promptColor = light ? '#9a9690' : '#555555';
-  const borderColor = light ? '#e4e2dc' : '#1b1b1b';
+  const ink = light ? '#111111' : '#f5f3ef';
+  const sub = light ? '#57544f' : '#b8b4ad';
+  const metaColor = light ? '#1c1b19' : '#e6e3dd';
+  const pillBg = light ? '#eceae3' : '#141414';
+  const pillBorder = light ? '#d6d3cb' : '#2c2c2c';
+  const codeColor = light ? '#1c1b19' : '#e2dfd9';
+  const borderColor = light ? '#e4e2dc' : '#1f1f1f';
 
   const css = `
   html, body, .stage { background:${bg}; }
-  .s { width:1280px; height:400px; box-shadow: inset 0 0 0 1px ${borderColor}; }
-  .bcol { position:absolute; left:68px; top:200px; transform:translateY(-50%); width:640px; display:flex; flex-direction:column; z-index:5; }
-  .bcol .brand { font-size:32px; color:${ink}; }
-  .bcol h1 { font-family:var(--display); font-weight:650; font-size:50px; line-height:.98; letter-spacing:-.055em; text-transform:uppercase; margin:24px 0 0 -2px; color:${ink}; }
+  .s { width:1200px; height:380px; box-shadow: inset 0 0 0 1px ${borderColor}; }
+  .bcol { position:absolute; left:64px; top:190px; transform:translateY(-50%); width:660px; display:flex; flex-direction:column; z-index:5; }
+  .bcol .brand { font-size:38px; letter-spacing:-0.03em; color:${ink}; }
+  .bcol h1 { font-family:var(--display); font-weight:700; font-size:52px; line-height:1.1; letter-spacing:-0.02em; margin:22px 0 0 -1px; color:${ink}; }
   .bcol h1 > span { color:${sub}; }
   .bcol h1 .period { color:var(--accent); }
-  .bcol .meta { display:flex; align-items:center; gap:26px; margin-top:28px; font-family:var(--mono); font-size:13px; text-transform:uppercase; letter-spacing:.03em; color:${metaColor}; white-space:nowrap; }
-  .bcol .meta > span { display:flex; align-items:center; }
-  .bcol .meta svg { margin-left:8px; color:var(--accent); }
-  .bcol .meta code { font-family:var(--mono); text-transform:none; color:${codeColor}; letter-spacing:0; }
-  .bcol .meta code::before { content:'$ '; color:${promptColor}; }`;
+  .bcol .meta { display:flex; align-items:center; gap:20px; margin-top:28px; font-family:var(--mono); font-size:15px; font-weight:500; letter-spacing:.02em; color:${metaColor}; white-space:nowrap; }
+  .bcol .meta > span { display:flex; align-items:center; text-transform:uppercase; }
+  .bcol .meta svg { margin-left:7px; color:var(--accent); }
+  .bcol .meta code { font-family:var(--mono); font-size:15px; font-weight:500; text-transform:none; color:${codeColor}; background:${pillBg}; border:1px solid ${pillBorder}; padding:6px 12px; border-radius:4px; letter-spacing:0; }
+  .bcol .meta code::before { content:'$ '; color:var(--accent); }`;
 
   const body = `
   <div class="stage s">
@@ -268,7 +269,7 @@ function readmeBanner(theme) {
     <div class="bcol">
       ${brand()}
       <h1>Three words to move<br><span>your context anywhere<span class="period">.</span></span></h1>
-      <div class="meta">${urlLink(16)}<code>ctx "note" trace.log</code></div>
+      <div class="meta"><code>ctx "bug" trace.log</code>${urlLink(16)}</div>
     </div>
   </div>`;
 
@@ -276,20 +277,20 @@ function readmeBanner(theme) {
     seed: 7,
     cell: 6,
     hotChance: 0.008,
-    W: 1280,
-    H: 400,
-    cx: 1030,
-    cy: 200,
-    R: 320,
-    markSize: 176,
-    fadeFrom: 670,
-    fadeTo: 810,
+    W: 1200,
+    H: 380,
+    cx: 970,
+    cy: 190,
+    R: 310,
+    markSize: 172,
+    fadeFrom: 620,
+    fadeTo: 790,
     bg,
     ...(light
       ? {
           tones: ['#dedcd6', '#aba8a0', '#4f4d48'],
           markColor: '#141414',
-          floorDotColor: '#ebe9e3',
+          floorDotColor: '#e8e6df',
         }
       : {}),
   };
@@ -304,8 +305,8 @@ export function jobs() {
   const out = [];
   const add = (dir, name, w, h, k, def) => out.push({ out: dir ? `${dir}/${name}` : name, w, h, k, ...def });
 
-  add('', 'banner-dark.png', 1280, 400, 2, readmeBanner('dark'));
-  add('', 'banner-light.png', 1280, 400, 2, readmeBanner('light'));
+  add('', 'banner-dark.png', 1200, 380, 2, readmeBanner('dark'));
+  add('', 'banner-light.png', 1200, 380, 2, readmeBanner('light'));
 
   for (const o of LAUNCH) {
     const def = { css: LEFT_CSS + (o.css ?? ''), body: `<div class="stage s">${o.body}${o.extra ?? ''}${leftColumn}</div>`, script: o.script };
