@@ -243,30 +243,32 @@ function readmeBanner(theme) {
   const bg = light ? '#f7f6f2' : '#080808';
   const ink = light ? '#111111' : '#f5f3ef';
   const sub = light ? '#57544f' : '#b8b4ad';
-  const hot = light ? '#c53b12' : '#ff754f';
+  const comment = light ? '#78746d' : '#7d7a74';
+  const hot = light ? '#c53b12' : '#ff6b42';
   const css = `
     html, body, .stage { background:${bg}; }
     .s { width:1200px; height:380px; }
-    .bcol { position:absolute; left:62px; top:50%; transform:translateY(-50%); color:${ink}; }
-    .bcol .brand { font-size:38px; color:${ink}; }
-    .bcol h1 { font:700 54px/1.12 var(--display); letter-spacing:-.035em; margin:22px 0 24px; }
-    .bcol code { display:block; font:500 25px/1.5 var(--mono); }
-    .bcol code span { color:${sub}; }
+    .bcol { position:absolute; left:60px; top:50%; transform:translateY(-50%); color:${ink}; z-index:5; }
+    .bcol .brand { font-size:36px; letter-spacing:-.03em; color:${ink}; }
+    .bcol h1 { font:700 46px/1.08 var(--display); letter-spacing:-.025em; margin:18px 0 22px; color:${ink}; }
+    .bcol h1 > span { color:${sub}; }
+    .bcol code { display:block; font:500 20px/1.58 var(--mono); white-space:pre; }
+    .bcol code .p { color:${sub}; }
+    .bcol code .c { color:${comment}; }
     .bcol b { color:${hot}; font-weight:500; }
-    .bcol .tick { font-family:'Segoe UI Symbol', sans-serif; }
   `;
   const body = `
     <div class="stage s">
       <canvas class="art" id="art"></canvas>
       <div class="bcol">
         ${brand()}
-        <h1>Recall it in three words<b>.</b></h1>
-        <code><span>$</span> ctx "Checkout bug" trace.log</code>
-        <code><b class="tick">✓</b> <b>cedar.glass.orbit</b></code>
-        <code><span>$</span> ctx <b>cedar.glass.orbit</b></code>
+        <h1>Move your context<br><span>anywhere in three words<b>.</b></span></h1>
+        <code><span class="p">$</span> ctx "Checkout bug" trace.log  <span class="p">-&gt;</span> <b>cedar.glass.orbit</b></code>
+        <code><span class="p">$</span> ctx <b>cedar.glass.orbit</b>         <span class="c"># recall &amp; copy anywhere</span></code>
+        <code><span class="p">$</span> ctx <b>share</b>                     <span class="c"># encrypted transfer</span></code>
       </div>
     </div>`;
-  const art = { W: 1200, H: 380, cx: 947, cy: 190, scale: 185, rings: 102, segments: 32,
+  const art = { W: 1200, H: 380, cx: 970, cy: 190, scale: 178, rings: 102, segments: 32,
     angle: 0.49, clock: 9.4, bg, light };
   return { css, body, script: `Art.torus(document.getElementById('art'), { ...${JSON.stringify(art)}, k: K });` };
 }

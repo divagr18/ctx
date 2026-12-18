@@ -1,29 +1,42 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
-    <img alt="Save a checkout note and trace.log, then recall them with ctx cedar.glass.orbit" src="docs/assets/banner-light.png" width="100%">
+    <img alt="ctx: Move your context anywhere in three words" src="docs/assets/banner-light.png" width="100%">
   </picture>
 </p>
 
-<p align="center"><b>Save notes, files and diffs together. Recall them by name.</b></p>
+<p align="center"><b>Three words to capture, recall, and securely transfer all your working context anywhere.</b></p>
 
 <p align="center">
   <a href="https://github.com/divagr18/ctx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/divagr18/ctx/actions/workflows/ci.yml/badge.svg"></a>
   <a href="#license"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-ff5b35"></a>
   <img alt="Rust 1.87+" src="https://img.shields.io/badge/rust-1.87%2B-121212">
-  <img alt="Platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-121212">
+  <img alt="Platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-121212">
 </p>
 
 <p align="center">
+  <a href="#what-is-ctx">What is ctx?</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#everyday-commands">Commands</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#four-surfaces">Where it works</a> ·
   <a href="#faq">FAQ</a> ·
-  <a href="docs/guide.md">User &amp; testing guide</a>
+  <a href="docs/guide.md">Guide</a>
 </p>
 
 ---
+
+## What is `ctx`?
+
+**`ctx` is a local-first context manager and encrypted transfer bus for your terminal, browser, desktop, and AI tools.**
+
+When you debug an incident, review a PR, or hand off work to an AI agent or teammate, your real working context is scattered across terminal logs, diffs, screenshots, URLs, and notes. Re-gathering and pasting it into every tool wastes time and leaks API keys or local paths.
+
+`ctx` bundles everything about a task into one encrypted local context with a memorable **three-word address** (like `cedar.glass.orbit`), so you can:
+
+- **Capture & recall locally:** Save notes, files, screenshots, directories, URLs, or piped output in one command, stored in an OS-keyring-encrypted local vault with zero cloud or account required.
+- **Move across tools & AI agents:** Recall by three words anywhere, copy privacy-filtered Markdown (`ctx copy` auto-redacts secrets and local paths), or wire directly into Claude Desktop, Cursor, VS Code, Codex, and Chrome (`ctx connect`).
+- **Transfer securely across machines:** Send end-to-end encrypted snapshots to another machine with a temporary 4-word PAKE code (`ctx share`), an expiring offline pickup link (`ctx share --link`), an isolated live room (`ctx share --live`), or an offline `.ctxpack` bundle.
 
 ## Quick start
 

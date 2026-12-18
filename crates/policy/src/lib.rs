@@ -259,15 +259,11 @@ impl EffectiveAccess {
             }
         }
         let base_media = normalize_media_type(media_type);
-        if self
+        !self
             .disclosure
             .denied_media_types
             .iter()
             .any(|d| normalize_media_type(d) == base_media)
-        {
-            return false;
-        }
-        true
     }
 
     /// Validates whether `requested_revision` (compared to `head_revision`) is permitted.
