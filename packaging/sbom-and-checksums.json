@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-18T07:02:12.366Z",
+  "generatedAt": "2026-12-18T07:48:14.894Z",
   "protocolVersion": "1.0",
   "dependencyCount": 209,
   "binaries": [
     {
       "file": "target/release/ctx.exe",
-      "sha256": "cdd5b6c211a9e0715ef9b8f7a5941aeab512445c3faf9eb20f4162a766411476"
+      "sha256": "c0834b0d06f95b0b5eac700eb7b30ea12439ac31f1620d449f15017335cfb91b"
     },
     {
       "file": "target/release/ctx-daemon.exe",

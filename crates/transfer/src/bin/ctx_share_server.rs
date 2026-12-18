@@ -23,13 +23,19 @@ async fn main() {
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(24 * 1024 * 1024);
 
+    let max_pickup_storage = std::env::var("CTX_SHARE_MAX_PICKUP_STORAGE_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(128 * 1024 * 1024);
+
     let config = ShareServerConfig {
         max_slots,
         max_connections_per_ip: max_per_ip,
         max_session_relay_bytes: max_bytes,
+        max_pickup_storage_bytes: max_pickup_storage,
         max_paired_lifetime: Duration::from_secs(15 * 60),
         sweep_interval: Duration::from_secs(2),
-        log_sink: None,
+        ..ShareServerConfig::default()
     };
 
     match start_share_server(&bind, config).await {

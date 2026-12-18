@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MobileCompanionClient } from "./mobile-client.ts";
+import { MobileCompanionClient, parseQrInvitation } from "./mobile-client.ts";
 import { ProtocolError } from "../../sdk/ts/src/errors.ts";
 
 test("mobile companion enforces lock, offline queue, metered deferral, voice consent, and revocation", async () => {
@@ -121,4 +121,72 @@ test("mobile companion enforces lock, offline queue, metered deferral, voice con
   assert.deepEqual(sent2, ["k1"]);
   assert.equal(mobile2.pendingCount, 0);
   assert.equal(mobile2.lastSyncedRevision, null);
+});
+
+test("mobile companion Phase 11 QR handoff enforces trusted profiles, manual fallback, consent, and clean suspension", () => {
+  const trusted = [{ serviceId: "corp", endpoint: "wss://share.corp.example" }];
+  const qr = "ctx-qr:v1|live|corp|wss://share.corp.example|amber.velvet.north.river";
+
+  const parsedTrusted = parseQrInvitation(qr, trusted);
+  assert.equal(parsedTrusted.trusted, true);
+  assert.equal(parsedTrusted.requiresEndpointConfirmation, false);
+
+  const parsedUntrusted = parseQrInvitation(qr, []);
+  assert.equal(parsedUntrusted.trusted, false);
+  assert.equal(parsedUntrusted.requiresEndpointConfirmation, true);
+
+  const mobile = new MobileCompanionClient(1024);
+  mobile.unlockWithBiometric(true);
+
+  // Scanning alone MUST NOT auto-import without user confirmation.
+  assert.throws(
+    () =>
+      mobile.beginHandoff(parsedTrusted, {
+        cameraGranted: true,
+        userConfirmedImport: false,
+        meteredNetwork: false,
+        estimatedBytes: 512,
+      }),
+    (e: unknown) => e instanceof ProtocolError && e.code === "POLICY_BLOCKED",
+  );
+
+  // Unfamiliar endpoint MUST require explicit endpoint confirmation.
+  assert.throws(
+    () =>
+      mobile.beginHandoff(parsedUntrusted, {
+        cameraGranted: true,
+        confirmedUntrustedEndpoint: false,
+        userConfirmedImport: true,
+        meteredNetwork: false,
+        estimatedBytes: 512,
+      }),
+    (e: unknown) => e instanceof ProtocolError && e.code === "POLICY_BLOCKED",
+  );
+
+  // Camera denial without manual fallback fails cleanly; manual fallback succeeds!
+  assert.throws(
+    () =>
+      mobile.beginHandoff(parsedTrusted, {
+        cameraGranted: false,
+        usedManualFallback: false,
+        userConfirmedImport: true,
+        meteredNetwork: false,
+        estimatedBytes: 512,
+      }),
+    (e: unknown) => e instanceof ProtocolError && e.code === "FORBIDDEN",
+  );
+
+  const active = mobile.beginHandoff(parsedTrusted, {
+    cameraGranted: false,
+    usedManualFallback: true,
+    userConfirmedImport: true,
+    meteredNetwork: false,
+    estimatedBytes: 512,
+  });
+  assert.equal(active.status, "active");
+
+  // App suspension cancels cleanly and NEVER switches live share into cloud storage.
+  const suspended = mobile.handleAppSuspended();
+  assert.equal(suspended.status, "cancelled_suspended");
+  assert.equal(suspended.switchedToCloud, false);
 });

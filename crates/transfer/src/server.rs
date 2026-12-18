@@ -1,15 +1,16 @@
-//! Bounded 4,096-slot WebSocket rendezvous and encrypted transit relay server (Phase 6).
+//! Bounded 4,096-slot WebSocket rendezvous, encrypted transit relay, bounded asynchronous
+//! pickup ciphertext store (Phase 10), and epoch-enforced encrypted live rooms (Phase 12).
 //!
 //! Security and operational invariants:
 //! - Allocates exclusive public slots strictly in `1..=max_slots` (hard upper bound `4096`).
 //!   Never wraps modulo 4096; returns `CapacityExhausted` when full.
 //! - Retires a slot immediately upon pairing so a 3rd participant cannot join or observe it.
-//! - Expires abandoned waiting slots independently via monotonic timers.
-//! - Enforces per-IP connection bounds, global active session bounds, frame size caps, and
-//!   per-session relay byte caps.
-//! - Zero plaintext visibility: never logs or inspects secret words, aliases, filenames, or data.
+//! - Expires abandoned waiting slots, expired pickup links, and orphan incomplete uploads
+//!   independently via monotonic timers.
+//! - Zero plaintext visibility across every mode: never logs or inspects secret words,
+//!   decryption keys, aliases, filenames, titles, or payload bytes.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use rand::Rng;
+use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::accept_async;
@@ -24,9 +26,15 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::codes::MAX_PUBLIC_SLOT;
 use crate::wire::{
-    RendezvousClientMsg, RendezvousServerMsg, ServerErrorCode, DEFAULT_WAIT_TTL_SECS,
-    MAX_FRAME_BYTES, MAX_WAIT_TTL_SECS,
+    LiveRoomEnvelope, RendezvousClientMsg, RendezvousServerMsg, ServerErrorCode,
+    DEFAULT_PICKUP_TTL_SECS, DEFAULT_WAIT_TTL_SECS, MAX_FRAME_BYTES, MAX_PICKUP_TTL_SECS,
+    MAX_WAIT_TTL_SECS,
 };
+
+const MAX_PICKUP_CHUNKS: u32 = 1024;
+const MAX_PICKUP_DOWNLOADS: u32 = 100;
+const ORPHAN_UPLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const MAX_LIVE_ROOM_EVENTS: usize = 2048;
 
 /// Server configuration for local, staging, and production rendezvous/transit deployments.
 #[derive(Debug, Clone)]
@@ -35,11 +43,15 @@ pub struct ShareServerConfig {
     pub max_slots: u16,
     /// Maximum active simultaneous connections allowed from a single source IP.
     pub max_connections_per_ip: usize,
-    /// Maximum relayed encrypted bytes per paired session (default: 24 MiB to cover 16 MiB + framing).
+    /// Maximum relayed encrypted bytes per paired session (default: 24 MiB).
     pub max_session_relay_bytes: u64,
     /// Hard upper bound on a single session's total lifetime after pairing.
     pub max_paired_lifetime: Duration,
-    /// Sweep interval for cleaning expired waiting slots.
+    /// Total memory/storage cost cap for stored asynchronous pickup ciphertexts (default: 128 MiB).
+    pub max_pickup_storage_bytes: u64,
+    /// Maximum single asynchronous pickup ciphertext size (default: 24 MiB).
+    pub max_single_pickup_bytes: u64,
+    /// Sweep interval for cleaning expired waiting slots and pickup links.
     pub sweep_interval: Duration,
     /// Optional operational log sink (strictly non-secret metadata only; useful for canary audits).
     pub log_sink: Option<Arc<Mutex<Vec<String>>>>,
@@ -52,6 +64,8 @@ impl Default for ShareServerConfig {
             max_connections_per_ip: 64,
             max_session_relay_bytes: 24 * 1024 * 1024,
             max_paired_lifetime: Duration::from_secs(15 * 60),
+            max_pickup_storage_bytes: 128 * 1024 * 1024,
+            max_single_pickup_bytes: 24 * 1024 * 1024,
             sweep_interval: Duration::from_secs(2),
             log_sink: None,
         }
@@ -67,6 +81,19 @@ pub struct ShareServerStats {
     pub relayed_frames: u64,
     pub relayed_bytes: u64,
     pub waiting_slots: usize,
+    pub active_pickups: usize,
+    pub pickup_storage_bytes: u64,
+    pub active_live_rooms: usize,
+}
+
+/// Sanitized server storage snapshot for privacy audits (proves zero plaintext or keys stored).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickupStorageAuditEntry {
+    pub pickup_id: String,
+    pub committed: bool,
+    pub chunk_count: usize,
+    pub total_ciphertext_bytes: u64,
+    pub remaining_downloads: u32,
 }
 
 struct WaitingSlot {
@@ -76,9 +103,42 @@ struct WaitingSlot {
     sender_outbound: mpsc::Sender<RendezvousServerMsg>,
 }
 
+struct PickupRecord {
+    token_salt_hex: String,
+    download_token_hash: String,
+    revoke_token_hash: String,
+    header_ciphertext_b64: String,
+    expected_total_bytes: u64,
+    expected_chunk_count: u32,
+    stored_bytes: u64,
+    chunks: BTreeMap<u32, String>,
+    committed: bool,
+    remaining_downloads: u32,
+    created_at: Instant,
+    expires_at: Instant,
+}
+
+struct LiveRoomPeer {
+    token_hash: String,
+    can_write: bool,
+}
+
+struct LiveRoomRecord {
+    owner_peer_id: String,
+    token_salt_hex: String,
+    owner_token_hash: String,
+    epoch: u64,
+    next_seq: u64,
+    peers: HashMap<String, LiveRoomPeer>,
+    revoked_peers: HashSet<String>,
+    events: Vec<LiveRoomEnvelope>,
+}
+
 struct ServerState {
     config: ShareServerConfig,
     slots: Mutex<BTreeMap<u16, WaitingSlot>>,
+    pickups: Mutex<HashMap<String, PickupRecord>>,
+    live_rooms: Mutex<HashMap<String, LiveRoomRecord>>,
     ip_counts: Mutex<HashMap<IpAddr, usize>>,
     accepting_new: AtomicBool,
     allocations: AtomicU64,
@@ -118,6 +178,22 @@ impl ServerState {
                 message: "share invitation expired".to_string(),
             });
         }
+
+        if let Ok(mut pickups) = self.pickups.lock() {
+            let mut expired_ids = Vec::new();
+            for (id, rec) in pickups.iter() {
+                let expired = now >= rec.expires_at;
+                let orphan =
+                    !rec.committed && now.duration_since(rec.created_at) >= ORPHAN_UPLOAD_TIMEOUT;
+                if expired || orphan || (rec.committed && rec.remaining_downloads == 0) {
+                    expired_ids.push(id.clone());
+                }
+            }
+            for id in expired_ids {
+                pickups.remove(&id);
+                self.log_event(format!("event=pickup_purged id={id}"));
+            }
+        }
     }
 
     fn allocate_slot(
@@ -151,7 +227,6 @@ impl ServerState {
             return Err(ServerErrorCode::CapacityExhausted);
         }
 
-        // Uniform random probe first, then bounded linear scan (strictly in 1..=max_slot, never wraps).
         let start = rand::rng().random_range(1..=max_slot);
         let mut chosen = None;
         for offset in 0..max_slot {
@@ -210,7 +285,6 @@ impl ServerState {
         if entry.app_id != app_id {
             return Err(ServerErrorCode::AppMismatch);
         }
-        // Retire the public slot immediately upon matching so no 3rd peer can ever join it.
         let entry = slots.remove(&slot).expect("present");
         drop(slots);
 
@@ -221,6 +295,440 @@ impl ServerState {
         self.paired_sessions.fetch_add(1, Ordering::Relaxed);
         self.log_event(format!("event=slot_paired slot={slot}"));
         Ok(sender_tx)
+    }
+
+    fn handle_pickup_and_live(&self, msg: RendezvousClientMsg) -> Vec<RendezvousServerMsg> {
+        self.sweep_expired();
+        match msg {
+            RendezvousClientMsg::PickupPutInit {
+                pickup_id,
+                token_salt_hex,
+                download_token_hash,
+                revoke_token_hash,
+                ttl_secs,
+                max_downloads,
+                total_ciphertext_bytes,
+                chunk_count,
+                header_ciphertext_b64,
+            } => {
+                if !self.accepting_new.load(Ordering::Relaxed) {
+                    return vec![err_msg(ServerErrorCode::CapacityExhausted)];
+                }
+                if !is_safe_id(&pickup_id)
+                    || chunk_count == 0
+                    || chunk_count > MAX_PICKUP_CHUNKS
+                    || total_ciphertext_bytes == 0
+                    || total_ciphertext_bytes > self.config.max_single_pickup_bytes
+                    || header_ciphertext_b64.len() > 8192
+                {
+                    return vec![err_msg(ServerErrorCode::InvalidMessage)];
+                }
+                let ttl = if ttl_secs == 0 {
+                    DEFAULT_PICKUP_TTL_SECS
+                } else {
+                    ttl_secs.clamp(1, MAX_PICKUP_TTL_SECS)
+                };
+                let max_dl = max_downloads.clamp(1, MAX_PICKUP_DOWNLOADS);
+                let Ok(mut pickups) = self.pickups.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                if pickups.contains_key(&pickup_id) {
+                    return vec![err_msg(ServerErrorCode::SlotAlreadyPaired)];
+                }
+                let current_used: u64 = pickups.values().map(|r| r.expected_total_bytes).sum();
+                if current_used.saturating_add(total_ciphertext_bytes)
+                    > self.config.max_pickup_storage_bytes
+                {
+                    return vec![err_msg(ServerErrorCode::CapacityExhausted)];
+                }
+                let now = Instant::now();
+                pickups.insert(
+                    pickup_id.clone(),
+                    PickupRecord {
+                        token_salt_hex,
+                        download_token_hash,
+                        revoke_token_hash,
+                        header_ciphertext_b64,
+                        expected_total_bytes: total_ciphertext_bytes,
+                        expected_chunk_count: chunk_count,
+                        stored_bytes: 0,
+                        chunks: BTreeMap::new(),
+                        committed: false,
+                        remaining_downloads: max_dl,
+                        created_at: now,
+                        expires_at: now + Duration::from_secs(ttl),
+                    },
+                );
+                self.log_event(format!(
+                    "event=pickup_init id={pickup_id} bytes={total_ciphertext_bytes} chunks={chunk_count} ttl={ttl}"
+                ));
+                vec![RendezvousServerMsg::PickupReadyForChunks { pickup_id }]
+            }
+            RendezvousClientMsg::PickupPutChunk {
+                pickup_id,
+                seq,
+                ciphertext_b64,
+            } => {
+                let Ok(mut pickups) = self.pickups.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                let Some(rec) = pickups.get_mut(&pickup_id) else {
+                    return vec![err_msg(ServerErrorCode::SlotNotFound)];
+                };
+                if rec.committed || seq >= rec.expected_chunk_count {
+                    return vec![err_msg(ServerErrorCode::InvalidMessage)];
+                }
+                let sz = ciphertext_b64.len() as u64;
+                if rec.stored_bytes.saturating_add(sz) > rec.expected_total_bytes.saturating_mul(2)
+                {
+                    return vec![err_msg(ServerErrorCode::RateLimited)];
+                }
+                rec.stored_bytes = rec.stored_bytes.saturating_add(sz);
+                rec.chunks.insert(seq, ciphertext_b64);
+                vec![RendezvousServerMsg::PickupChunkAck { pickup_id, seq }]
+            }
+            RendezvousClientMsg::PickupPutCommit { pickup_id } => {
+                let Ok(mut pickups) = self.pickups.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                let Some(rec) = pickups.get_mut(&pickup_id) else {
+                    return vec![err_msg(ServerErrorCode::SlotNotFound)];
+                };
+                if rec.chunks.len() != rec.expected_chunk_count as usize {
+                    pickups.remove(&pickup_id);
+                    return vec![err_msg(ServerErrorCode::InvalidMessage)];
+                }
+                rec.committed = true;
+                let rem_secs = rec
+                    .expires_at
+                    .saturating_duration_since(Instant::now())
+                    .as_secs();
+                self.log_event(format!("event=pickup_committed id={pickup_id}"));
+                vec![RendezvousServerMsg::PickupCommitted {
+                    pickup_id,
+                    expires_in_secs: rem_secs,
+                }]
+            }
+            RendezvousClientMsg::PickupStat {
+                pickup_id,
+                download_token,
+            } => {
+                let Ok(pickups) = self.pickups.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                let Some(rec) = pickups.get(&pickup_id) else {
+                    return vec![err_msg(ServerErrorCode::SlotNotFound)];
+                };
+                if !rec.committed || Instant::now() >= rec.expires_at {
+                    return vec![err_msg(ServerErrorCode::Expired)];
+                }
+                if !verify_token_hash(
+                    &rec.token_salt_hex,
+                    "download",
+                    &download_token,
+                    &rec.download_token_hash,
+                ) {
+                    return vec![err_msg(ServerErrorCode::Unauthorized)];
+                }
+                let rem_secs = rec
+                    .expires_at
+                    .saturating_duration_since(Instant::now())
+                    .as_secs();
+                // Non-consuming preview: remaining_downloads is NOT decremented here!
+                vec![RendezvousServerMsg::PickupMetadata {
+                    pickup_id,
+                    header_ciphertext_b64: rec.header_ciphertext_b64.clone(),
+                    total_ciphertext_bytes: rec.expected_total_bytes,
+                    chunk_count: rec.expected_chunk_count,
+                    remaining_downloads: rec.remaining_downloads,
+                    expires_in_secs: rem_secs,
+                }]
+            }
+            RendezvousClientMsg::PickupDownload {
+                pickup_id,
+                download_token,
+            } => {
+                let Ok(mut pickups) = self.pickups.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                let Some(rec) = pickups.get_mut(&pickup_id) else {
+                    return vec![err_msg(ServerErrorCode::SlotNotFound)];
+                };
+                if !rec.committed || Instant::now() >= rec.expires_at {
+                    pickups.remove(&pickup_id);
+                    return vec![err_msg(ServerErrorCode::Expired)];
+                }
+                if !verify_token_hash(
+                    &rec.token_salt_hex,
+                    "download",
+                    &download_token,
+                    &rec.download_token_hash,
+                ) {
+                    return vec![err_msg(ServerErrorCode::Unauthorized)];
+                }
+                if rec.remaining_downloads == 0 {
+                    pickups.remove(&pickup_id);
+                    return vec![err_msg(ServerErrorCode::Expired)];
+                }
+                rec.remaining_downloads -= 1;
+                let left = rec.remaining_downloads;
+                let mut out = Vec::with_capacity(rec.chunks.len() + 1);
+                for (&seq, ct) in &rec.chunks {
+                    out.push(RendezvousServerMsg::PickupChunk {
+                        pickup_id: pickup_id.clone(),
+                        seq,
+                        ciphertext_b64: ct.clone(),
+                    });
+                }
+                if left == 0 {
+                    pickups.remove(&pickup_id);
+                }
+                self.log_event(format!(
+                    "event=pickup_downloaded id={pickup_id} remaining={left}"
+                ));
+                out.push(RendezvousServerMsg::PickupDownloadEnd {
+                    pickup_id,
+                    remaining_downloads: left,
+                });
+                out
+            }
+            RendezvousClientMsg::PickupRevoke {
+                pickup_id,
+                revoke_token,
+            } => {
+                let Ok(mut pickups) = self.pickups.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                let Some(rec) = pickups.get(&pickup_id) else {
+                    return vec![err_msg(ServerErrorCode::SlotNotFound)];
+                };
+                if !verify_token_hash(
+                    &rec.token_salt_hex,
+                    "revoke",
+                    &revoke_token,
+                    &rec.revoke_token_hash,
+                ) {
+                    return vec![err_msg(ServerErrorCode::Unauthorized)];
+                }
+                pickups.remove(&pickup_id);
+                self.log_event(format!("event=pickup_revoked id={pickup_id}"));
+                vec![RendezvousServerMsg::PickupRevoked { pickup_id }]
+            }
+            RendezvousClientMsg::LiveRoomOpen {
+                room_id,
+                owner_peer_id,
+                token_salt_hex,
+                owner_token_hash,
+                initial_epoch,
+            } => {
+                if !is_safe_id(&room_id) || !is_safe_id(&owner_peer_id) {
+                    return vec![err_msg(ServerErrorCode::InvalidMessage)];
+                }
+                let Ok(mut rooms) = self.live_rooms.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                if rooms.contains_key(&room_id) {
+                    return vec![err_msg(ServerErrorCode::SlotAlreadyPaired)];
+                }
+                let mut peers = HashMap::new();
+                peers.insert(
+                    owner_peer_id.clone(),
+                    LiveRoomPeer {
+                        token_hash: owner_token_hash.clone(),
+                        can_write: true,
+                    },
+                );
+                rooms.insert(
+                    room_id.clone(),
+                    LiveRoomRecord {
+                        owner_peer_id,
+                        token_salt_hex,
+                        owner_token_hash,
+                        epoch: initial_epoch,
+                        next_seq: 1,
+                        peers,
+                        revoked_peers: HashSet::new(),
+                        events: Vec::new(),
+                    },
+                );
+                self.log_event(format!(
+                    "event=live_room_opened room={room_id} epoch={initial_epoch}"
+                ));
+                vec![RendezvousServerMsg::LiveRoomOk {
+                    room_id,
+                    epoch: initial_epoch,
+                    seq: 0,
+                }]
+            }
+            RendezvousClientMsg::LiveRoomAuthorizePeer {
+                room_id,
+                owner_token,
+                peer_id,
+                peer_token_hash,
+                can_write,
+            } => {
+                if !is_safe_id(&peer_id) {
+                    return vec![err_msg(ServerErrorCode::InvalidMessage)];
+                }
+                let Ok(mut rooms) = self.live_rooms.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                let Some(room) = rooms.get_mut(&room_id) else {
+                    return vec![err_msg(ServerErrorCode::SlotNotFound)];
+                };
+                if !verify_token_hash(
+                    &room.token_salt_hex,
+                    "room-owner",
+                    &owner_token,
+                    &room.owner_token_hash,
+                ) {
+                    return vec![err_msg(ServerErrorCode::Unauthorized)];
+                }
+                room.revoked_peers.remove(&peer_id);
+                room.peers.insert(
+                    peer_id.clone(),
+                    LiveRoomPeer {
+                        token_hash: peer_token_hash,
+                        can_write,
+                    },
+                );
+                self.log_event(format!(
+                    "event=live_peer_authorized room={room_id} write={can_write}"
+                ));
+                vec![RendezvousServerMsg::LiveRoomOk {
+                    room_id,
+                    epoch: room.epoch,
+                    seq: room.next_seq.saturating_sub(1),
+                }]
+            }
+            RendezvousClientMsg::LiveRoomRevokePeer {
+                room_id,
+                owner_token,
+                peer_id,
+                new_epoch,
+            } => {
+                let Ok(mut rooms) = self.live_rooms.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                let Some(room) = rooms.get_mut(&room_id) else {
+                    return vec![err_msg(ServerErrorCode::SlotNotFound)];
+                };
+                if !verify_token_hash(
+                    &room.token_salt_hex,
+                    "room-owner",
+                    &owner_token,
+                    &room.owner_token_hash,
+                ) {
+                    return vec![err_msg(ServerErrorCode::Unauthorized)];
+                }
+                if peer_id == room.owner_peer_id || new_epoch <= room.epoch {
+                    return vec![err_msg(ServerErrorCode::InvalidMessage)];
+                }
+                room.peers.remove(&peer_id);
+                room.revoked_peers.insert(peer_id);
+                room.epoch = new_epoch;
+                self.log_event(format!(
+                    "event=live_peer_revoked room={room_id} epoch={new_epoch}"
+                ));
+                vec![RendezvousServerMsg::LiveRoomOk {
+                    room_id,
+                    epoch: room.epoch,
+                    seq: room.next_seq.saturating_sub(1),
+                }]
+            }
+            RendezvousClientMsg::LiveRoomPush {
+                room_id,
+                peer_id,
+                auth_token,
+                epoch,
+                ciphertext_b64,
+            } => {
+                let Ok(mut rooms) = self.live_rooms.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                let Some(room) = rooms.get_mut(&room_id) else {
+                    return vec![err_msg(ServerErrorCode::SlotNotFound)];
+                };
+                if room.revoked_peers.contains(&peer_id) {
+                    return vec![err_msg(ServerErrorCode::Revoked)];
+                }
+                let Some(peer) = room.peers.get(&peer_id) else {
+                    return vec![err_msg(ServerErrorCode::Unauthorized)];
+                };
+                let domain = if peer_id == room.owner_peer_id {
+                    "room-owner"
+                } else {
+                    "room-peer"
+                };
+                if !verify_token_hash(&room.token_salt_hex, domain, &auth_token, &peer.token_hash) {
+                    return vec![err_msg(ServerErrorCode::Unauthorized)];
+                }
+                if !peer.can_write {
+                    return vec![err_msg(ServerErrorCode::Unauthorized)];
+                }
+                if epoch != room.epoch {
+                    return vec![err_msg(ServerErrorCode::EpochMismatch)];
+                }
+                if room.events.len() >= MAX_LIVE_ROOM_EVENTS {
+                    return vec![err_msg(ServerErrorCode::CapacityExhausted)];
+                }
+                let seq = room.next_seq;
+                room.next_seq += 1;
+                room.events.push(LiveRoomEnvelope {
+                    seq,
+                    epoch,
+                    sender_peer_id: peer_id,
+                    ciphertext_b64,
+                });
+                self.log_event(format!(
+                    "event=live_room_push room={room_id} seq={seq} epoch={epoch}"
+                ));
+                vec![RendezvousServerMsg::LiveRoomOk {
+                    room_id,
+                    epoch: room.epoch,
+                    seq,
+                }]
+            }
+            RendezvousClientMsg::LiveRoomPull {
+                room_id,
+                peer_id,
+                auth_token,
+                after_seq,
+            } => {
+                let Ok(rooms) = self.live_rooms.lock() else {
+                    return vec![err_msg(ServerErrorCode::InternalError)];
+                };
+                let Some(room) = rooms.get(&room_id) else {
+                    return vec![err_msg(ServerErrorCode::SlotNotFound)];
+                };
+                if room.revoked_peers.contains(&peer_id) {
+                    return vec![err_msg(ServerErrorCode::Revoked)];
+                }
+                let Some(peer) = room.peers.get(&peer_id) else {
+                    return vec![err_msg(ServerErrorCode::Unauthorized)];
+                };
+                let domain = if peer_id == room.owner_peer_id {
+                    "room-owner"
+                } else {
+                    "room-peer"
+                };
+                if !verify_token_hash(&room.token_salt_hex, domain, &auth_token, &peer.token_hash) {
+                    return vec![err_msg(ServerErrorCode::Unauthorized)];
+                }
+                let events: Vec<LiveRoomEnvelope> = room
+                    .events
+                    .iter()
+                    .filter(|e| e.seq > after_seq)
+                    .cloned()
+                    .collect();
+                vec![RendezvousServerMsg::LiveRoomEvents {
+                    room_id,
+                    epoch: room.epoch,
+                    events,
+                }]
+            }
+            _ => vec![err_msg(ServerErrorCode::InvalidMessage)],
+        }
     }
 
     fn try_acquire_ip(&self, ip: IpAddr) -> bool {
@@ -274,7 +782,7 @@ impl ShareServerHandle {
         format!("ws://{}", self.addr)
     }
 
-    /// Enables or disables new slot allocations (operational stop switch; existing paired transfers drain).
+    /// Enables or disables new allocations/uploads (operational stop switch).
     pub fn set_accepting_new(&self, accepting: bool) {
         self.state.accepting_new.store(accepting, Ordering::Relaxed);
     }
@@ -282,6 +790,12 @@ impl ShareServerHandle {
     /// Returns a snapshot of non-secret server operational metrics.
     pub fn stats(&self) -> ShareServerStats {
         let waiting_slots = self.state.slots.lock().map_or(0, |s| s.len());
+        let (active_pickups, pickup_storage_bytes) =
+            self.state.pickups.lock().map_or((0, 0), |p| {
+                let bytes = p.values().map(|r| r.stored_bytes).sum();
+                (p.len(), bytes)
+            });
+        let active_live_rooms = self.state.live_rooms.lock().map_or(0, |r| r.len());
         ShareServerStats {
             allocations: self.state.allocations.load(Ordering::Relaxed),
             paired_sessions: self.state.paired_sessions.load(Ordering::Relaxed),
@@ -289,7 +803,34 @@ impl ShareServerHandle {
             relayed_frames: self.state.relayed_frames.load(Ordering::Relaxed),
             relayed_bytes: self.state.relayed_bytes.load(Ordering::Relaxed),
             waiting_slots,
+            active_pickups,
+            pickup_storage_bytes,
+            active_live_rooms,
         }
+    }
+
+    /// Returns a privacy-audit listing of all stored pickup entries (and raw ciphertext bytes
+    /// joined as string for canary verification in tests).
+    pub fn audit_pickup_storage(&self) -> (Vec<PickupStorageAuditEntry>, String) {
+        let Ok(pickups) = self.state.pickups.lock() else {
+            return (Vec::new(), String::new());
+        };
+        let mut entries = Vec::new();
+        let mut raw_blob = String::new();
+        for (id, rec) in pickups.iter() {
+            entries.push(PickupStorageAuditEntry {
+                pickup_id: id.clone(),
+                committed: rec.committed,
+                chunk_count: rec.chunks.len(),
+                total_ciphertext_bytes: rec.expected_total_bytes,
+                remaining_downloads: rec.remaining_downloads,
+            });
+            raw_blob.push_str(&rec.header_ciphertext_b64);
+            for ct in rec.chunks.values() {
+                raw_blob.push_str(ct);
+            }
+        }
+        (entries, raw_blob)
     }
 
     /// Signals graceful shutdown of the listener and background sweeper.
@@ -298,7 +839,7 @@ impl ShareServerHandle {
     }
 }
 
-/// Starts a live WebSocket rendezvous and encrypted transit server bound to `bind_addr`.
+/// Starts a live WebSocket rendezvous, transit, pickup, and live room server bound to `bind_addr`.
 pub async fn start_share_server(
     bind_addr: &str,
     config: ShareServerConfig,
@@ -308,6 +849,8 @@ pub async fn start_share_server(
     let state = Arc::new(ServerState {
         config,
         slots: Mutex::new(BTreeMap::new()),
+        pickups: Mutex::new(HashMap::new()),
+        live_rooms: Mutex::new(HashMap::new()),
         ip_counts: Mutex::new(HashMap::new()),
         accepting_new: AtomicBool::new(true),
         allocations: AtomicU64::new(0),
@@ -318,7 +861,6 @@ pub async fn start_share_server(
     });
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
-    // Independent monotonic slot expiration sweeper.
     let sweep_state = Arc::clone(&state);
     let mut sweep_shutdown = shutdown_tx.subscribe();
     tokio::spawn(async move {
@@ -331,7 +873,6 @@ pub async fn start_share_server(
         }
     });
 
-    // Main accept loop.
     let accept_state = Arc::clone(&state);
     tokio::spawn(async move {
         loop {
@@ -379,7 +920,6 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
         let _ = ws_tx.close().await;
     });
 
-    // Read initial Allocate or Join command within 15 seconds.
     let Ok(Ok(Some(first))) =
         tokio::time::timeout(Duration::from_secs(15), read_client_msg(&mut ws_rx)).await
     else {
@@ -388,6 +928,31 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
         return Ok(());
     };
 
+    // Route request-response pickup and live-room commands on a dedicated command loop.
+    if is_rpc_msg(&first) {
+        let mut current = Some(first);
+        while let Some(cmd) = current {
+            if matches!(cmd, RendezvousClientMsg::Close { .. }) {
+                break;
+            }
+            for reply in state.handle_pickup_and_live(cmd) {
+                if out_tx.send(reply).await.is_err() {
+                    drop(out_tx);
+                    let _ = writer.await;
+                    return Ok(());
+                }
+            }
+            match tokio::time::timeout(Duration::from_secs(60), read_client_msg(&mut ws_rx)).await {
+                Ok(Ok(Some(next))) => current = Some(next),
+                _ => break,
+            }
+        }
+        drop(out_tx);
+        let _ = writer.await;
+        return Ok(());
+    }
+
+    // Live 4-word pairing flow.
     let (slot, peer_tx) = match first {
         RendezvousClientMsg::Allocate { app_id, ttl_secs } => {
             let ttl = if ttl_secs == 0 {
@@ -399,12 +964,7 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
                 match state.allocate_slot(app_id, ttl, out_tx.clone()) {
                     Ok(v) => v,
                     Err(code) => {
-                        let _ = out_tx
-                            .send(RendezvousServerMsg::Error {
-                                code,
-                                message: server_error_text(code).to_string(),
-                            })
-                            .await;
+                        let _ = out_tx.send(err_msg(code)).await;
                         drop(out_tx);
                         let _ = writer.await;
                         return Ok(());
@@ -424,7 +984,6 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
                 return Ok(());
             }
 
-            // Wait for receiver to pair, or sender disconnect/close/expiry.
             let paired_peer = tokio::select! {
                 res = &mut pair_rx => {
                     if let Ok(peer) = res {
@@ -464,12 +1023,7 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
             let sender_tx = match state.join_slot(&app_id, slot, out_tx.clone()) {
                 Ok(tx) => tx,
                 Err(code) => {
-                    let _ = out_tx
-                        .send(RendezvousServerMsg::Error {
-                            code,
-                            message: server_error_text(code).to_string(),
-                        })
-                        .await;
+                    let _ = out_tx.send(err_msg(code)).await;
                     drop(out_tx);
                     let _ = writer.await;
                     return Ok(());
@@ -482,7 +1036,7 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
             let _ = out_tx
                 .send(RendezvousServerMsg::Error {
                     code: ServerErrorCode::InvalidMessage,
-                    message: "expected allocate or join as first message".to_string(),
+                    message: "expected allocate, join, pickup, or live room command".to_string(),
                 })
                 .await;
             drop(out_tx);
@@ -491,7 +1045,6 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
         }
     };
 
-    // Paired opaque relay loop: forwards Pake, KeyConfirm, RelayFrame, and Close strictly within bounds.
     let deadline = tokio::time::Instant::now() + state.config.max_paired_lifetime;
     let mut forwarded_bytes = 0u64;
     let mut close_reason = "peer disconnected".to_string();
@@ -516,12 +1069,7 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
                 let sz = ciphertext_b64.len() as u64;
                 forwarded_bytes = forwarded_bytes.saturating_add(sz);
                 if forwarded_bytes > state.config.max_session_relay_bytes {
-                    let _ = out_tx
-                        .send(RendezvousServerMsg::Error {
-                            code: ServerErrorCode::RateLimited,
-                            message: "session relay byte limit exceeded".to_string(),
-                        })
-                        .await;
+                    let _ = out_tx.send(err_msg(ServerErrorCode::RateLimited)).await;
                     close_reason = "relay byte limit exceeded".to_string();
                     break;
                 }
@@ -533,13 +1081,8 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
                 close_reason = reason;
                 break;
             }
-            RendezvousClientMsg::Allocate { .. } | RendezvousClientMsg::Join { .. } => {
-                let _ = out_tx
-                    .send(RendezvousServerMsg::Error {
-                        code: ServerErrorCode::InvalidMessage,
-                        message: "duplicate allocate/join on paired connection".to_string(),
-                    })
-                    .await;
+            _ => {
+                let _ = out_tx.send(err_msg(ServerErrorCode::InvalidMessage)).await;
                 break;
             }
         };
@@ -562,6 +1105,23 @@ async fn handle_connection(stream: TcpStream, state: Arc<ServerState>) -> Result
     Ok(())
 }
 
+const fn is_rpc_msg(msg: &RendezvousClientMsg) -> bool {
+    matches!(
+        msg,
+        RendezvousClientMsg::PickupPutInit { .. }
+            | RendezvousClientMsg::PickupPutChunk { .. }
+            | RendezvousClientMsg::PickupPutCommit { .. }
+            | RendezvousClientMsg::PickupStat { .. }
+            | RendezvousClientMsg::PickupDownload { .. }
+            | RendezvousClientMsg::PickupRevoke { .. }
+            | RendezvousClientMsg::LiveRoomOpen { .. }
+            | RendezvousClientMsg::LiveRoomAuthorizePeer { .. }
+            | RendezvousClientMsg::LiveRoomRevokePeer { .. }
+            | RendezvousClientMsg::LiveRoomPush { .. }
+            | RendezvousClientMsg::LiveRoomPull { .. }
+    )
+}
+
 async fn read_client_msg<S>(ws_rx: &mut S) -> Result<Option<RendezvousClientMsg>, ()>
 where
     S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
@@ -582,19 +1142,61 @@ where
     }
 }
 
+/// Computes the salted SHA-256 commitment for pickup and live-room auth tokens.
+pub fn compute_token_hash(salt_hex: &str, domain: &str, token: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(b"ctx:share-token:v1:");
+    h.update(domain.as_bytes());
+    h.update(b":");
+    h.update(salt_hex.as_bytes());
+    h.update(b":");
+    h.update(token.as_bytes());
+    hex::encode(h.finalize())
+}
+
+fn verify_token_hash(salt_hex: &str, domain: &str, candidate: &str, expected_hex: &str) -> bool {
+    let actual = compute_token_hash(salt_hex, domain, candidate);
+    if actual.len() != expected_hex.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&a, &b) in actual.as_bytes().iter().zip(expected_hex.as_bytes()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+fn is_safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 96
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn err_msg(code: ServerErrorCode) -> RendezvousServerMsg {
+    RendezvousServerMsg::Error {
+        code,
+        message: server_error_text(code).to_string(),
+    }
+}
+
 const fn server_error_text(code: ServerErrorCode) -> &'static str {
     match code {
         ServerErrorCode::CapacityExhausted => {
             "share service is at capacity; please try again shortly"
         }
         ServerErrorCode::SlotNotFound => {
-            "no active share found for this code (expired, already used, or check the first word)"
+            "no active share or link found (expired, revoked, already used, or check input)"
         }
-        ServerErrorCode::SlotAlreadyPaired => "this share code has already been claimed",
-        ServerErrorCode::Expired => "share invitation expired",
-        ServerErrorCode::RateLimited => "rate limit exceeded; slow down and try again",
+        ServerErrorCode::SlotAlreadyPaired => "identifier is already in use or claimed",
+        ServerErrorCode::Expired => "share invitation or link has expired",
+        ServerErrorCode::RateLimited => "rate or size limit exceeded",
         ServerErrorCode::InvalidMessage => "invalid protocol message",
         ServerErrorCode::AppMismatch => "incompatible application protocol",
+        ServerErrorCode::Unauthorized => "authentication or write authorization failed",
+        ServerErrorCode::Revoked => "access to this shared resource has been revoked",
+        ServerErrorCode::EpochMismatch => "stale room encryption epoch; refresh or check access",
         ServerErrorCode::InternalError => "internal relay error",
     }
 }

@@ -19,6 +19,7 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 ctx-policy = { workspace = true }
 ctx-protocol = { workspace = true }
+ctx-replication = { path = "../replication" }
 ctx-store = { workspace = true }
 futures-util = { workspace = true }
 hex = { workspace = true }

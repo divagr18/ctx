@@ -10,9 +10,15 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use ctx_protocol::error::{ErrorCode, ProtocolError};
 use ctx_store::vault::VaultStore;
+use ctx_transfer::async_pickup::{
+    download_pickup_link, revoke_pickup_link, upload_pickup_link, PickupCapability,
+    PickupUploadOptions,
+};
 use ctx_transfer::codes::{count_dot_words, ShareCode};
 use ctx_transfer::config::{validate_relay_url, DefaultShareMode, ShareConfig};
 use ctx_transfer::folder::{create_folder_share, default_folder_share_dir, receive_folder_share};
+use ctx_transfer::handoff::{QrInvitation, QrMode};
+use ctx_transfer::live_collab::{LiveCollabOwner, PeerDeviceIdentity};
 use ctx_transfer::session::{
     freeze_and_stage_snapshot, receive_snapshot, send_snapshot, ReceiveOptions, ReceiveOutcome,
     SendOptions, SendOutcome, SessionFaults, TransferEvent,
@@ -53,6 +59,12 @@ pub struct ShareArgs {
     pub display_alias: String,
     pub ttl: i64,
     pub internet: bool,
+    pub link: bool,
+    pub live: bool,
+    pub max_downloads: u32,
+    pub revoke_link: Option<String>,
+    pub revoke_token: Option<String>,
+    pub qr: bool,
     pub folder: Option<PathBuf>,
     pub relay: Option<String>,
     pub relay_only: bool,
@@ -98,14 +110,159 @@ pub fn run_share(
     validate_share_target_syntax(args.target.as_deref())?;
 
     // Reject conflicting explicit transport flags locally before any I/O.
-    if args.folder.is_some() && (args.internet || args.relay.is_some() || args.relay_only) {
+    if args.folder.is_some()
+        && (args.internet || args.link || args.live || args.relay.is_some() || args.relay_only)
+    {
         return Err(ProtocolError::new(
             ErrorCode::InvalidRequest,
-            "cannot combine --folder/--relay-dir with --internet, --relay, or --relay-only",
+            "cannot combine --folder/--relay-dir with --internet, --link, --live, --relay, or --relay-only",
+        ));
+    }
+    if u8::from(args.link) + u8::from(args.live) + u8::from(args.internet) > 1 {
+        return Err(ProtocolError::new(
+            ErrorCode::InvalidRequest,
+            "choose one share mode: --internet (live 4-word), --link (offline pickup), or --live (collaboration room)",
         ));
     }
 
     let cfg = ShareConfig::load(vault_dir)?;
+
+    // Explicit pickup link revocation (`ctx share --revoke-link <id> --revoke-token <tok>`).
+    if let Some(pickup_id) = &args.revoke_link {
+        let token = args.revoke_token.as_deref().ok_or_else(|| {
+            ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                "--revoke-link requires --revoke-token <token>",
+            )
+        })?;
+        let rendezvous_url = cfg.resolve_rendezvous_url(args.relay.as_deref())?;
+        let rt = build_runtime()?;
+        rt.block_on(revoke_pickup_link(&rendezvous_url, pickup_id, token))?;
+        if args.json_mode {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "revoked": true,
+                    "pickupId": pickup_id,
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            println!("✓ Revoked pickup link {pickup_id}");
+        }
+        return Ok(());
+    }
+
+    // Phase 10: Asynchronous offline encrypted pickup link (`ctx share --link`).
+    if args.link {
+        let rendezvous_url = cfg.resolve_rendezvous_url(args.relay.as_deref())?;
+        let ttl_secs = if args.ttl == 10 {
+            24 * 60 * 60
+        } else {
+            u64::try_from(args.ttl.clamp(1, 7 * 24 * 60) * 60).unwrap_or(24 * 60 * 60)
+        };
+        let rt = build_runtime()?;
+        let created = rt.block_on(upload_pickup_link(
+            store,
+            &args.capsule_id,
+            &args.revision,
+            PickupUploadOptions {
+                rendezvous_url: rendezvous_url.clone(),
+                ttl_secs,
+                max_downloads: args.max_downloads.max(1),
+                max_bundle_bytes: cfg.max_bundle_bytes,
+                staging_root: None,
+            },
+        ))?;
+        let qr_str = if args.qr {
+            let cap = PickupCapability::parse(&created.link_uri)?;
+            Some(QrInvitation::for_link("default", &rendezvous_url, &cap)?.encode())
+        } else {
+            None
+        };
+        if args.json_mode {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "mode": "link",
+                    "pickupId": created.pickup_id,
+                    "linkUri": created.link_uri,
+                    "revokeToken": created.revoke_token,
+                    "expiresInSecs": created.expires_in_secs,
+                    "maxDownloads": created.max_downloads,
+                    "packedBytes": created.packed_bytes,
+                    "itemCount": created.item_count,
+                    "bundleSha256": created.bundle_sha256,
+                    "qrPayload": qr_str,
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            let noun = if created.item_count == 1 {
+                "item"
+            } else {
+                "items"
+            };
+            println!("Offline pickup link ready for {}", args.display_alias);
+            println!(
+                "{} {noun} · {} · original content (key stays in link fragment)",
+                created.item_count,
+                format_bytes(created.packed_bytes)
+            );
+            println!("Link    {}", created.link_uri);
+            if let Some(q) = &qr_str {
+                println!("QR      {q}");
+            }
+            println!(
+                "Revoke  ctx share --revoke-link {} --revoke-token {}",
+                created.pickup_id, created.revoke_token
+            );
+            println!(
+                "Limits  {} download(s) · expires in {}m",
+                created.max_downloads,
+                created.expires_in_secs.div_ceil(60)
+            );
+        }
+        return Ok(());
+    }
+
+    // Phase 12: Ongoing isolated live collaboration room (`ctx share --live`).
+    if args.live {
+        let rendezvous_url = cfg.resolve_rendezvous_url(args.relay.as_deref())?;
+        let manifest = store.inspect_capsule(
+            &args.capsule_id,
+            Some(&args.revision),
+            ctx_store::vault::ReadActivity::User,
+        )?;
+        let node_ids = manifest.nodes.iter().map(|n| n.id.clone()).collect();
+        let owner_dev = PeerDeviceIdentity::generate("local-owner");
+        let rt = build_runtime()?;
+        let room = rt.block_on(LiveCollabOwner::create_from_vault(
+            store,
+            &args.capsule_id,
+            &node_ids,
+            owner_dev,
+            &rendezvous_url,
+        ))?;
+        if args.json_mode {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "mode": "live",
+                    "roomId": room.room_id,
+                    "epoch": room.epoch,
+                    "sharedNodes": room.space.shared_manifest.nodes.len(),
+                    "defaultPeerAccess": "read_only",
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            println!("Live collaboration workspace opened (isolated from private history)");
+            println!("Room    {}", room.room_id);
+            println!("Epoch   {} · default access: read-only", room.epoch);
+        }
+        return Ok(());
+    }
 
     // Local preview: freeze & verify snapshot without opening sockets or writing folder files.
     if args.preview {
@@ -220,6 +377,8 @@ pub fn run_share(
     }
     let rendezvous_url = cfg.resolve_rendezvous_url(args.relay.as_deref())?;
     let relay_only = cfg.effective_relay_only(args.relay_only);
+    let want_qr = args.qr;
+    let qr_endpoint = rendezvous_url.clone();
 
     let rt = build_runtime()?;
     let outcome = rt.block_on(async {
@@ -271,6 +430,15 @@ pub fn run_share(
                     } => {
                         let mins = expires_in_secs.div_ceil(60);
                         println!("Code   {code}");
+                        if want_qr {
+                            if let Ok(parsed) = ShareCode::parse(&code) {
+                                if let Ok(qr) =
+                                    QrInvitation::for_live("default", &qr_endpoint, &parsed)
+                                {
+                                    println!("QR     {}", qr.encode());
+                                }
+                            }
+                        }
                         let _ = io::stdout().flush();
                         eprintln!("Waiting up to {mins}m · Ctrl+C cancels");
                     }
@@ -338,7 +506,7 @@ pub fn run_receive(
         ));
     }
 
-    let raw_code = if let Some(c) = &args.code {
+    let raw_input = if let Some(c) = &args.code {
         c.clone()
     } else if args.code_stdin {
         read_code_from_stdin()?
@@ -347,9 +515,131 @@ pub fn run_receive(
     } else {
         return Err(ProtocolError::new(
             ErrorCode::InvalidRequest,
-            "pass a share code, use --code-stdin, or run interactively to enter it privately",
+            "pass a share code or link, use --code-stdin, or run interactively to enter it privately",
         ));
     };
+
+    // Unwrap versioned QR payload (`ctx-qr:v1|...`) with trusted endpoint enforcement.
+    let (raw_code, qr_relay_override) = if raw_input.trim().starts_with("ctx-qr:v1|") {
+        let parsed_qr = QrInvitation::parse(&raw_input)?;
+        let cfg = ShareConfig::load(vault_dir)?;
+        let trusted = cfg.rendezvous_url.as_deref() == Some(parsed_qr.endpoint.as_str())
+            || args.relay.as_deref() == Some(parsed_qr.endpoint.as_str());
+        if !trusted && !args.accept {
+            return Err(ProtocolError::new(
+                ErrorCode::PolicyBlocked,
+                format!(
+                    "QR code points to unfamiliar endpoint '{}'; re-run with --accept to confirm",
+                    parsed_qr.endpoint
+                ),
+            ));
+        }
+        let inv = parsed_qr.expose_invitation().to_string();
+        let ep = match parsed_qr.mode {
+            QrMode::Live | QrMode::Link => Some(parsed_qr.endpoint),
+        };
+        (inv, ep)
+    } else {
+        (raw_input, None)
+    };
+
+    let effective_relay = args.relay.as_deref().or(qr_relay_override.as_deref());
+
+    // Phase 10: Asynchronous offline pickup link (`ctxlink://v1/...#k=...&t=...`).
+    if PickupCapability::is_pickup_link(&raw_code) {
+        if args.folder.is_some() {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                "cannot combine a ctxlink:// pickup URL with --folder",
+            ));
+        }
+        let cap = PickupCapability::parse(&raw_code)?;
+        let cfg = ShareConfig::load(vault_dir)?;
+        let rendezvous_url = cfg.resolve_rendezvous_url(effective_relay)?;
+        let initial_active = get_active_context(vault_dir, store);
+        let accept_flag = args.accept;
+        let json_mode = args.json_mode;
+
+        let rt = build_runtime()?;
+        let downloaded = rt.block_on(download_pickup_link(
+            store,
+            &rendezvous_url,
+            &cap,
+            cfg.max_bundle_bytes,
+            |preview| {
+                if accept_flag {
+                    return Ok(true);
+                }
+                if !io::stdin().is_terminal() || json_mode {
+                    return Err(ProtocolError::new(
+                        ErrorCode::InvalidRequest,
+                        "pass --accept to confirm pickup download in non-interactive mode",
+                    ));
+                }
+                let noun = if preview.header.item_count == 1 {
+                    "item"
+                } else {
+                    "items"
+                };
+                eprintln!(
+                    "{} {noun} · {} ({} download(s) remaining)",
+                    preview.header.item_count,
+                    format_bytes(preview.header.packed_bytes),
+                    preview.remaining_downloads
+                );
+                eprint!("Download and save as a new context? [Y/n] ");
+                let _ = io::stderr().flush();
+                let mut answer = String::new();
+                io::stdin().read_line(&mut answer).map_err(|e| {
+                    ProtocolError::new(ErrorCode::InvalidRequest, format!("read consent: {e}"))
+                })?;
+                let t = answer.trim().to_ascii_lowercase();
+                Ok(t.is_empty() || t == "y" || t == "yes")
+            },
+        ))?;
+
+        let Some(done) = downloaded else {
+            if !args.json_mode {
+                eprintln!("Cancelled.");
+            }
+            return Err(ProtocolError::new(
+                ErrorCode::Cancelled,
+                "pickup download declined by recipient",
+            ));
+        };
+
+        let label = done.capsule.alias.as_deref().unwrap_or(&done.capsule.id);
+        let mut activated = false;
+        if !args.no_activate
+            && get_active_context(vault_dir, store) == initial_active
+            && set_active_context(vault_dir, &done.capsule.id).is_ok()
+        {
+            activated = true;
+        }
+        if args.json_mode {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "mode": "link",
+                    "pickupId": done.pickup_id,
+                    "transferId": done.transfer_id,
+                    "capsuleId": done.capsule.id,
+                    "alias": done.capsule.alias,
+                    "itemCount": done.item_count,
+                    "alreadyImported": done.already_imported,
+                    "remainingDownloads": done.remaining_downloads,
+                    "active": activated,
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            println!("✓ Saved as {label}");
+            if activated {
+                println!("✓ Active in this project");
+            }
+        }
+        return Ok(());
+    }
 
     let dot_words = count_dot_words(&raw_code);
     let env_share_dir_set = std::env::var("CTX_SHARE_DIR")
@@ -422,7 +712,7 @@ pub fn run_receive(
     }
     let parsed_code = ShareCode::parse(&raw_code)?;
     let cfg = ShareConfig::load(vault_dir)?;
-    let rendezvous_url = cfg.resolve_rendezvous_url(args.relay.as_deref())?;
+    let rendezvous_url = cfg.resolve_rendezvous_url(effective_relay)?;
     let relay_only = cfg.effective_relay_only(args.relay_only);
 
     let initial_active = get_active_context(vault_dir, store);

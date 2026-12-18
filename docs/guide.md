@@ -100,6 +100,33 @@ ctx share --internet
 ctx receive amber.velvet.north.river
 ```
 
+### Offline asynchronous pickup links (`ctx share --link`)
+
+Send an encrypted snapshot when the recipient is offline. The 256-bit AES-256-GCM content key stays
+in the URL fragment (`#k=...`) and is never sent to the relay. Previewing metadata never consumes
+the download count:
+
+```powershell
+# Upload (add --qr to also emit a ctx-qr:v1 payload for desktop/mobile handoff)
+ctx share --link --max-downloads 1 --qr
+
+# Recipient (CLI or zero-dependency tools/link-receiver/index.html)
+ctx receive "ctxlink://v1/...#k=...&t=..."
+
+# Owner revocation (deletes ciphertext on server immediately)
+ctx share --revoke-link <pickup_id> --revoke-token <revoke_token>
+```
+
+### Ongoing isolated live collaboration (`ctx share --live`)
+
+Opens an encrypted collaboration room built strictly from approved nodes (zero private history or
+local device metadata) with read-only default peer access, epoch key rotation on peer revocation,
+and explicit owner confirmation before promoting peer edits back into your private capsule:
+
+```powershell
+ctx share --live
+```
+
 ### Trusted-folder sharing (3-word legacy code)
 
 When both machines share a trusted directory, pass `--folder <path>` (or legacy `--relay-dir` /

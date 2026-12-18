@@ -14,6 +14,12 @@ use ctx_protocol::error::{ErrorCode, ProtocolError};
 use ctx_protocol::uri::CtxUri;
 use ctx_store::bundle::{export_ctxpack, ExportOptions, ExportReport};
 use ctx_store::vault::{CapsuleSummary, ReadActivity, VaultStore};
+use ctx_transfer::codes::ShareCode;
+use ctx_transfer::handoff::{
+    evaluate_scanned_qr, notification_for_event, DesktopShareCard, QrInvitation, QrMode,
+    QrScanOutcome, SafeNotification, TrustedServiceProfile,
+};
+use ctx_transfer::session::{freeze_and_stage_snapshot, TransferEvent};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -323,5 +329,75 @@ impl<'a> TrayController<'a> {
         out_path: &Path,
     ) -> Result<ExportReport, ProtocolError> {
         export_ctxpack(self.store, capsule_id, out_path, &ExportOptions::default())
+    }
+
+    /// Prepares a desktop share card (QR + manual 4-word fallback + content scope + expiry)
+    /// for Phase 11 desktop handoff UI.
+    pub fn prepare_live_share_card(
+        &self,
+        capsule_id: &str,
+        service_id: &str,
+        endpoint: &str,
+        code: &ShareCode,
+        expires_in_secs: u64,
+    ) -> Result<DesktopShareCard, ProtocolError> {
+        let summary = self.store.get_capsule_summary(capsule_id)?;
+        let (_staging, _path, report) = freeze_and_stage_snapshot(
+            self.store,
+            capsule_id,
+            &summary.head_revision,
+            ctx_store::bundle::DEFAULT_SHARE_MAX_PACKED_BYTES,
+            None,
+        )?;
+        let qr = QrInvitation::for_live(service_id, endpoint, code)?;
+        Ok(DesktopShareCard {
+            mode: QrMode::Live,
+            service_id: service_id.to_string(),
+            qr_payload: qr.encode(),
+            manual_fallback_code: Some(code.expose_display()),
+            item_count: report.node_count,
+            packed_bytes: report.packed_bytes,
+            expires_in_secs,
+            original_content_warning: true,
+            exclude_from_clipboard_history: true,
+        })
+    }
+
+    /// Copies a temporary 4-word share code to the clipboard with OS clipboard-history exclusion
+    /// enabled and ephemeral auto-clear tracking.
+    pub fn copy_share_code_safely(
+        &self,
+        code: &ShareCode,
+    ) -> Result<ClipboardSnapshot, ProtocolError> {
+        let plain_text = code.expose_display();
+        let sha256_text = hex::encode(Sha256::digest(plain_text.as_bytes()));
+        let snapshot = ClipboardSnapshot {
+            capsule_id: String::new(),
+            revision_id: String::new(),
+            plain_text,
+            sanitized_html: String::new(),
+            private_pointer: String::new(),
+            exclude_from_history: true,
+            sha256_text: sha256_text.clone(),
+        };
+        self.clipboard.write_snapshot(&snapshot)?;
+        if let Ok(mut g) = self.last_ephemeral_hash.lock() {
+            *g = Some(sha256_text);
+        }
+        Ok(snapshot)
+    }
+
+    /// Evaluates a scanned QR payload against trusted service profiles (never auto-imports).
+    pub fn evaluate_qr_invitation(
+        &self,
+        raw_qr: &str,
+        trusted: &[TrustedServiceProfile],
+    ) -> Result<QrScanOutcome, ProtocolError> {
+        evaluate_scanned_qr(raw_qr, trusted)
+    }
+
+    /// Produces a secret-free OS notification for any transfer lifecycle event.
+    pub fn safe_transfer_notification(&self, event: &TransferEvent) -> SafeNotification {
+        notification_for_event(event)
     }
 }

@@ -1220,3 +1220,143 @@ fn two_independent_cli_processes_internet_share_receive_preview_and_config_check
 
     server.shutdown();
 }
+
+#[test]
+fn cli_phase10_link_pickup_qr_revoke_and_phase12_live_room() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()
+        .unwrap();
+    let server = rt
+        .block_on(ctx_transfer::server::start_share_server(
+            "127.0.0.1:0",
+            ctx_transfer::server::ShareServerConfig::default(),
+        ))
+        .expect("start share server");
+    let ws_url = server.ws_url();
+
+    let tmp = tempdir().unwrap();
+    let vault_a = tmp.path().join("vault-a");
+    let vault_b = tmp.path().join("vault-b");
+    let dir_a = tmp.path().join("dir-a");
+    let dir_b = tmp.path().join("dir-b");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+
+    // Capture note on A.
+    let cap = run_ctx_env(&vault_a, &dir_a, &[], &["Async offline pickup note"], None);
+    assert!(cap.status.success());
+
+    // 1. Upload offline pickup link with QR (`ctx share --link --qr --relay ... --json`).
+    let link_out = run_ctx_env(
+        &vault_a,
+        &dir_a,
+        &[],
+        &["share", "--link", "--qr", "--relay", &ws_url, "--json"],
+        None,
+    );
+    assert!(
+        link_out.status.success(),
+        "share --link failed: {}",
+        String::from_utf8_lossy(&link_out.stderr)
+    );
+    let link_json: Value = serde_json::from_slice(&link_out.stdout).unwrap();
+    let link_uri = link_json["linkUri"].as_str().unwrap();
+    let qr_payload = link_json["qrPayload"].as_str().unwrap();
+    assert!(link_uri.starts_with("ctxlink://v1/"));
+    assert!(qr_payload.starts_with("ctx-qr:v1|link|"));
+
+    // 2. Receive via QR payload WITHOUT --accept on untrusted endpoint -> blocked by policy!
+    let untrusted_qr = run_ctx_env(&vault_b, &dir_b, &[], &["receive", qr_payload], None);
+    assert_eq!(untrusted_qr.status.code(), Some(3));
+
+    // 3. Receive via QR payload WITH --accept -> succeeds even after sender already exited!
+    let recv_out = run_ctx_env(
+        &vault_b,
+        &dir_b,
+        &[],
+        &["receive", qr_payload, "--accept", "--json"],
+        None,
+    );
+    assert!(
+        recv_out.status.success(),
+        "receive link failed: {}",
+        String::from_utf8_lossy(&recv_out.stderr)
+    );
+    let recv_json: Value = serde_json::from_slice(&recv_out.stdout).unwrap();
+    assert_eq!(recv_json["mode"], "link");
+    assert_eq!(recv_json["itemCount"], 1);
+    assert_eq!(recv_json["remainingDownloads"], 0);
+
+    // 4. Upload second link with 3 downloads and revoke it via CLI.
+    let link2 = run_ctx_env(
+        &vault_a,
+        &dir_a,
+        &[],
+        &[
+            "share",
+            "--link",
+            "--max-downloads",
+            "3",
+            "--relay",
+            &ws_url,
+            "--json",
+        ],
+        None,
+    );
+    assert!(link2.status.success());
+    let l2: Value = serde_json::from_slice(&link2.stdout).unwrap();
+    let revoke = run_ctx_env(
+        &vault_a,
+        &dir_a,
+        &[],
+        &[
+            "share",
+            "--revoke-link",
+            l2["pickupId"].as_str().unwrap(),
+            "--revoke-token",
+            l2["revokeToken"].as_str().unwrap(),
+            "--relay",
+            &ws_url,
+            "--json",
+        ],
+        None,
+    );
+    assert!(revoke.status.success());
+    let after_revoke = run_ctx_env(
+        &vault_b,
+        &dir_b,
+        &[],
+        &[
+            "receive",
+            l2["linkUri"].as_str().unwrap(),
+            "--accept",
+            "--relay",
+            &ws_url,
+        ],
+        None,
+    );
+    assert_eq!(after_revoke.status.code(), Some(3));
+
+    // 5. Open isolated live collaboration room (`ctx share --live --relay ... --json`).
+    let live_out = run_ctx_env(
+        &vault_a,
+        &dir_a,
+        &[],
+        &["share", "--live", "--relay", &ws_url, "--json"],
+        None,
+    );
+    assert!(
+        live_out.status.success(),
+        "share --live failed: {}",
+        String::from_utf8_lossy(&live_out.stderr)
+    );
+    let live_json: Value = serde_json::from_slice(&live_out.stdout).unwrap();
+    assert_eq!(live_json["mode"], "live");
+    assert_eq!(live_json["epoch"], 1);
+    assert_eq!(live_json["defaultPeerAccess"], "read_only");
+    assert_eq!(server.stats().active_live_rooms, 1);
+
+    server.shutdown();
+}

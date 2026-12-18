@@ -163,8 +163,8 @@ open, `/` to search for a word beginning with a shortcut key, `C` to copy, `L` t
 | `ctx use <name>` | Switch active context for this project |
 | `ctx copy` | Copy privacy-filtered content to clipboard |
 | `ctx link` | Copy `ctx://<name>` reference to clipboard |
-| `ctx share` / `ctx share --internet` | Share frozen snapshot (trusted folder or 4-word internet PAKE) |
-| `ctx receive [code]` | Receive snapshot (hidden prompt, 4-word internet, or 3-word folder) |
+| `ctx share --internet` / `--link` / `--live` | Live 4-word transfer, offline pickup link, or isolated live room |
+| `ctx receive [code \| link \| qr]` | Receive via hidden prompt, 4-word code, `ctxlink://`, `ctx-qr:v1`, or 3-word folder |
 | `ctx config set / show / check` | Configure share mode, self-hosted relay, and connectivity check |
 | `ctx find "query"` | Search across contexts |
 | `ctx undo` | Undo the last change |
@@ -268,8 +268,8 @@ Measured locally on Windows 11 (x64 NVMe SSD, `rustc 1.87.0`, `node v24.11.1`):
 
 | Suite | Result |
 |---|---|
-| Rust workspace (`cargo clippy --all-targets -D warnings`, `cargo test --workspace`) | **48/48** integration & audit regression tests passing, **0 warnings** |
-| TypeScript & Node suites (`sdk/ts`, `browser-ext`, `mobile-companion`, `export-reader`) | **9/9** tests passing |
+| Rust workspace (`cargo clippy --all-targets --locked -D warnings`, `cargo test --workspace --locked`) | **53/53** integration & audit regression tests passing, **0 warnings** |
+| TypeScript & Node suites (`sdk/ts`, `browser-ext`, `mobile-companion`, `export-reader`, `link-receiver`) | **11/11** tests passing |
 | Cross-language conformance (`tests/conformance/run-conformance.mjs`) | **52/52** `Rust <-> TypeScript <-> Rust` checks passing |
 | Storage baseline spike (`tests/spikes/spike_storage_baseline.mjs`, 10,000 capsules) | **< 2 ms** indexed lookups |
 
@@ -319,8 +319,9 @@ Issues and pull requests are welcome. Before opening a PR, please run `cargo fmt
 | `crates/native-host` | Chromium Native Messaging 4-byte framed bridge with gesture & incognito guards |
 | `crates/vfs` | Virtual folder projection, filename sanitization, reversible editable Markdown, desktop capture guard |
 | `crates/replication` | 3-way merge, convergent replica log, SAS + AEAD LAN sync, scoped snapshots & live sharing |
-| `crates/transfer` | Four-word SPAKE2 PAKE pairing, bounded 4,096-slot `ctx-share-server`, relay/direct encrypted transit, legacy folder adapter |
-| `deploy/sharing` | Reproducible Dockerfile and Compose stack for self-hosting `ctx-share-server` |
+| `crates/transfer` | Four-word SPAKE2 PAKE pairing, offline `--link` pickup, live collaboration rooms, QR handoff, `ctx-share-server`, legacy folder adapter |
+| `deploy/sharing` | Reproducible Dockerfile, Compose stack, and Prometheus alerts for self-hosting `ctx-share-server` |
+| `tools/link-receiver` | Zero-dependency WebCrypto receiver for `ctxlink://v1/...#k=...` offline pickup links |
 | `relay/` | Zero-plaintext self-hosted E2EE rendezvous mailbox service |
 | `apps/windows-tray` | Windows tray controller, eager clipboard output, and inspect-only deep link handler |
 | `apps/browser-ext` | MV3 Chrome/Firefox/Safari extension manifests, popup UI, and `(tabId, frameId)` Web Bridge |

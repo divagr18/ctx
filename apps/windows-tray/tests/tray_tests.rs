@@ -74,3 +74,87 @@ fn tray_deep_link_masked_clipboard_and_ephemeral_clear_guard() {
         "User's newer clipboard text"
     );
 }
+
+#[test]
+fn tray_phase11_share_card_qr_validation_history_exclusion_and_secret_free_notifications() {
+    use ctx_transfer::codes::{PublicSlot, ShareCode};
+    use ctx_transfer::handoff::{QrScanOutcome, TrustedServiceProfile};
+    use ctx_transfer::session::TransferEvent;
+
+    let dir = tempdir().expect("tempdir");
+    let prot = PassphraseKeyProtector::for_testing("tray-pass-11");
+    let store = VaultStore::open(dir.path(), &prot, VaultConfig::default()).expect("open");
+    let clip = MemoryClipboard::default();
+    let tray = TrayController::new(&store, &clip);
+
+    let cap = store
+        .create_capsule(
+            "owner",
+            None,
+            "local",
+            Some("amber.brook.cedar"),
+            vec![Node {
+                id: "note-1".to_string(),
+                media_type: "text/plain".to_string(),
+                payload: PayloadDescriptor::Inline {
+                    base64: "SGVsbG8gdHJheQ==".to_string(),
+                },
+                origin: OriginRecord {
+                    actor: "local:owner".to_string(),
+                    observed_at: "2026-12-18T10:00:00Z".to_string(),
+                    authenticated: Some(true),
+                    capture_kind: None,
+                    imported_from: None,
+                    extra: BTreeMap::new(),
+                },
+                schema_uri: None,
+                extensions: None,
+                extra: BTreeMap::new(),
+            }],
+            vec![],
+            RetentionClass::Active,
+        )
+        .expect("create");
+
+    let code = ShareCode::generate_for_slot(PublicSlot::from_u16(7).unwrap());
+    let card = tray
+        .prepare_live_share_card(
+            &cap.id,
+            "home-relay",
+            "wss://share.home.example",
+            &code,
+            600,
+        )
+        .expect("share card");
+    assert_eq!(card.item_count, 1);
+    assert!(card.original_content_warning);
+    assert!(card.exclude_from_clipboard_history);
+    assert_eq!(
+        card.manual_fallback_code.as_deref(),
+        Some(code.expose_display().as_str())
+    );
+
+    let copied = tray.copy_share_code_safely(&code).expect("copy code");
+    assert!(copied.exclude_from_history);
+    assert!(tray.clear_ephemeral_if_unchanged().expect("clear code"));
+
+    let trusted = vec![TrustedServiceProfile {
+        service_id: "home-relay".to_string(),
+        endpoint: "wss://share.home.example".to_string(),
+    }];
+    assert!(matches!(
+        tray.evaluate_qr_invitation(&card.qr_payload, &trusted)
+            .unwrap(),
+        QrScanOutcome::TrustedReady { .. }
+    ));
+    assert!(matches!(
+        tray.evaluate_qr_invitation(&card.qr_payload, &[]).unwrap(),
+        QrScanOutcome::RequiresEndpointConfirmation { .. }
+    ));
+
+    let notif = tray.safe_transfer_notification(&TransferEvent::CodeReady {
+        code: code.expose_display(),
+        expires_in_secs: 600,
+    });
+    assert!(!notif.body.contains(&code.expose_display()));
+}

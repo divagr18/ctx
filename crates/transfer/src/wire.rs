@@ -28,25 +28,126 @@ pub const DEFAULT_WAIT_TTL_SECS: u64 = 10 * 60;
 /// Maximum waiting TTL accepted by the rendezvous service (30 minutes).
 pub const MAX_WAIT_TTL_SECS: u64 = 30 * 60;
 
+/// Default maximum lifetime for an asynchronous pickup link (24 hours).
+pub const DEFAULT_PICKUP_TTL_SECS: u64 = 24 * 60 * 60;
+
+/// Maximum lifetime for an asynchronous pickup link (7 days).
+pub const MAX_PICKUP_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// Opaque encrypted event stored in a live collaboration room relay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveRoomEnvelope {
+    pub seq: u64,
+    pub epoch: u64,
+    pub sender_peer_id: String,
+    pub ciphertext_b64: String,
+}
+
 /// Unencrypted control messages exchanged with the rendezvous/transit server.
 ///
-/// Strictly limited to public slot routing, opaque SPAKE2 handshake bytes, and opaque
-/// AEAD-encrypted application frames.
+/// Strictly limited to public slot routing, opaque SPAKE2 handshake bytes, opaque
+/// AEAD-encrypted application frames, opaque pickup ciphertext chunks, and opaque live room events.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RendezvousClientMsg {
     /// Sender requests a fresh bounded public slot (`1..=4096`) for `app_id`.
-    Allocate { app_id: String, ttl_secs: u64 },
+    Allocate {
+        app_id: String,
+        ttl_secs: u64,
+    },
     /// Receiver joins an existing public slot (`1..=4096`) for `app_id`.
-    Join { app_id: String, slot: u16 },
+    Join {
+        app_id: String,
+        slot: u16,
+    },
     /// Opaque SPAKE2 public message forwarded verbatim to the paired peer.
-    Pake { payload_b64: String },
+    Pake {
+        payload_b64: String,
+    },
     /// Opaque SPAKE2 mutual key-confirmation tag forwarded to the paired peer.
-    KeyConfirm { tag_b64: String },
+    KeyConfirm {
+        tag_b64: String,
+    },
     /// Opaque AEAD-encrypted application frame forwarded verbatim through the relay.
-    RelayFrame { ciphertext_b64: String },
+    RelayFrame {
+        ciphertext_b64: String,
+    },
     /// Best-effort clean session close.
-    Close { reason: String },
+    Close {
+        reason: String,
+    },
+
+    // --- Phase 10: Asynchronous encrypted pickup links ---
+    PickupPutInit {
+        pickup_id: String,
+        token_salt_hex: String,
+        download_token_hash: String,
+        revoke_token_hash: String,
+        ttl_secs: u64,
+        max_downloads: u32,
+        total_ciphertext_bytes: u64,
+        chunk_count: u32,
+        header_ciphertext_b64: String,
+    },
+    PickupPutChunk {
+        pickup_id: String,
+        seq: u32,
+        ciphertext_b64: String,
+    },
+    PickupPutCommit {
+        pickup_id: String,
+    },
+    /// Non-consuming preview metadata check (prevents link previews from burning downloads).
+    PickupStat {
+        pickup_id: String,
+        download_token: String,
+    },
+    /// Explicit download claim (decrements remaining download count).
+    PickupDownload {
+        pickup_id: String,
+        download_token: String,
+    },
+    /// Explicit owner revocation using the separate high-entropy revoke capability.
+    PickupRevoke {
+        pickup_id: String,
+        revoke_token: String,
+    },
+
+    // --- Phase 12: Live encrypted collaboration rooms ---
+    LiveRoomOpen {
+        room_id: String,
+        owner_peer_id: String,
+        token_salt_hex: String,
+        owner_token_hash: String,
+        initial_epoch: u64,
+    },
+    LiveRoomAuthorizePeer {
+        room_id: String,
+        owner_token: String,
+        peer_id: String,
+        peer_token_hash: String,
+        can_write: bool,
+    },
+    LiveRoomRevokePeer {
+        room_id: String,
+        owner_token: String,
+        peer_id: String,
+        new_epoch: u64,
+    },
+    LiveRoomPush {
+        room_id: String,
+        peer_id: String,
+        auth_token: String,
+        epoch: u64,
+        ciphertext_b64: String,
+    },
+    LiveRoomPull {
+        room_id: String,
+        peer_id: String,
+        auth_token: String,
+        after_seq: u64,
+    },
 }
 
 /// Messages sent by the rendezvous/transit server to clients.
@@ -54,17 +155,76 @@ pub enum RendezvousClientMsg {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RendezvousServerMsg {
     /// Confirms bounded slot allocation to the sender.
-    Allocated { slot: u16, expires_in_secs: u64 },
+    Allocated {
+        slot: u16,
+        expires_in_secs: u64,
+    },
     /// Notifies both sender and receiver that the pair is matched and the slot is retired.
-    Paired { slot: u16 },
+    Paired {
+        slot: u16,
+    },
     /// Forwarded opaque SPAKE2 public message from peer.
-    Pake { payload_b64: String },
+    Pake {
+        payload_b64: String,
+    },
     /// Forwarded opaque SPAKE2 key-confirmation tag from peer.
-    KeyConfirm { tag_b64: String },
+    KeyConfirm {
+        tag_b64: String,
+    },
     /// Forwarded opaque AEAD-encrypted application frame from peer.
-    RelayFrame { ciphertext_b64: String },
+    RelayFrame {
+        ciphertext_b64: String,
+    },
     /// Peer disconnected or closed the session.
-    PeerClosed { reason: String },
+    PeerClosed {
+        reason: String,
+    },
+
+    // --- Phase 10: Asynchronous pickup responses ---
+    PickupReadyForChunks {
+        pickup_id: String,
+    },
+    PickupChunkAck {
+        pickup_id: String,
+        seq: u32,
+    },
+    PickupCommitted {
+        pickup_id: String,
+        expires_in_secs: u64,
+    },
+    PickupMetadata {
+        pickup_id: String,
+        header_ciphertext_b64: String,
+        total_ciphertext_bytes: u64,
+        chunk_count: u32,
+        remaining_downloads: u32,
+        expires_in_secs: u64,
+    },
+    PickupChunk {
+        pickup_id: String,
+        seq: u32,
+        ciphertext_b64: String,
+    },
+    PickupDownloadEnd {
+        pickup_id: String,
+        remaining_downloads: u32,
+    },
+    PickupRevoked {
+        pickup_id: String,
+    },
+
+    // --- Phase 12: Live room responses ---
+    LiveRoomOk {
+        room_id: String,
+        epoch: u64,
+        seq: u64,
+    },
+    LiveRoomEvents {
+        room_id: String,
+        epoch: u64,
+        events: Vec<LiveRoomEnvelope>,
+    },
+
     /// Server-side error with stable reason code.
     Error {
         code: ServerErrorCode,
@@ -72,7 +232,7 @@ pub enum RendezvousServerMsg {
     },
 }
 
-/// Stable server error classification for rendezvous operations.
+/// Stable server error classification for rendezvous, pickup, and live room operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServerErrorCode {
@@ -83,6 +243,9 @@ pub enum ServerErrorCode {
     RateLimited,
     InvalidMessage,
     AppMismatch,
+    Unauthorized,
+    Revoked,
+    EpochMismatch,
     InternalError,
 }
 

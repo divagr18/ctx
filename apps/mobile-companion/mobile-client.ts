@@ -23,6 +23,65 @@ export interface FlushResult {
   deferredMetered: string[];
 }
 
+export interface TrustedServiceProfile {
+  serviceId: string;
+  endpoint: string;
+}
+
+export interface ParsedQrInvitation {
+  mode: "live" | "link";
+  serviceId: string;
+  endpoint: string;
+  invitation: string;
+  trusted: boolean;
+  requiresEndpointConfirmation: boolean;
+}
+
+export interface LiveHandoffState {
+  status: "idle" | "active" | "cancelled_suspended" | "completed";
+  mode: "live" | "link" | null;
+  switchedToCloud: boolean;
+  manualFallbackAvailable: boolean;
+}
+
+export function parseQrInvitation(
+  rawQr: string,
+  trustedProfiles: TrustedServiceProfile[],
+): ParsedQrInvitation {
+  const trimmed = rawQr.trim();
+  if (!trimmed.startsWith("ctx-qr:v1|")) {
+    throw new ProtocolError("INVALID_REQUEST", "unsupported QR invitation format");
+  }
+  const parts = trimmed.slice("ctx-qr:v1|".length).split("|");
+  if (parts.length !== 4) {
+    throw new ProtocolError("INVALID_REQUEST", "malformed ctx-qr:v1 invitation");
+  }
+  const [mode, serviceId, endpoint, invitation] = parts;
+  if (mode !== "live" && mode !== "link") {
+    throw new ProtocolError("INVALID_REQUEST", `unknown QR mode '${mode}'`);
+  }
+  if (!endpoint.startsWith("wss://") && !endpoint.startsWith("ws://")) {
+    throw new ProtocolError("INVALID_REQUEST", "QR endpoint must use ws:// or wss://");
+  }
+  if (mode === "live" && invitation.split(".").length !== 4) {
+    throw new ProtocolError("INVALID_REQUEST", "live QR invitation must carry a 4-word code");
+  }
+  if (mode === "link" && !invitation.startsWith("ctxlink://v1/")) {
+    throw new ProtocolError("INVALID_REQUEST", "link QR invitation must carry a ctxlink://v1/ URI");
+  }
+  const trusted = trustedProfiles.some(
+    (p) => p.serviceId === serviceId && p.endpoint === endpoint,
+  );
+  return {
+    mode,
+    serviceId,
+    endpoint,
+    invitation,
+    trusted,
+    requiresEndpointConfirmation: !trusted,
+  };
+}
+
 export class MobileCompanionClient {
   #locked = true;
   #pairingRevoked = false;
@@ -30,6 +89,12 @@ export class MobileCompanionClient {
   #lastSyncedRevision: string | null = null;
   #queue: QueuedCapture[] = [];
   #uploadedKeys = new Set<string>();
+  #handoff: LiveHandoffState = {
+    status: "idle",
+    mode: null,
+    switchedToCloud: false,
+    manualFallbackAvailable: true,
+  };
   readonly meteredThresholdBytes: number;
 
   constructor(meteredThresholdBytes = 256 * 1024) {
@@ -46,6 +111,81 @@ export class MobileCompanionClient {
 
   get lastSyncedRevision(): string | null {
     return this.#lastSyncedRevision;
+  }
+
+  get handoffState(): LiveHandoffState {
+    return { ...this.#handoff };
+  }
+
+  /**
+   * Starts a mobile handoff after scanning a QR code or entering a manual 4-word fallback.
+   * Scanning alone NEVER starts an import; explicit consent and untrusted-endpoint confirmation
+   * are enforced here.
+   */
+  beginHandoff(
+    invitation: ParsedQrInvitation,
+    opts: {
+      cameraGranted: boolean;
+      usedManualFallback?: boolean;
+      confirmedUntrustedEndpoint?: boolean;
+      userConfirmedImport: boolean;
+      meteredNetwork: boolean;
+      estimatedBytes: number;
+      allowMeteredOverride?: boolean;
+    },
+  ): LiveHandoffState {
+    this.#assertUnlocked();
+    if (!opts.cameraGranted && !opts.usedManualFallback) {
+      throw new ProtocolError(
+        "FORBIDDEN",
+        "camera permission denied; enter the four words manually instead",
+      );
+    }
+    if (invitation.requiresEndpointConfirmation && !opts.confirmedUntrustedEndpoint) {
+      throw new ProtocolError(
+        "POLICY_BLOCKED",
+        "unfamiliar sharing endpoint requires explicit user confirmation",
+      );
+    }
+    if (!opts.userConfirmedImport) {
+      throw new ProtocolError(
+        "POLICY_BLOCKED",
+        "scanning a QR code never imports automatically; user confirmation required",
+      );
+    }
+    if (
+      opts.meteredNetwork &&
+      opts.estimatedBytes > this.meteredThresholdBytes &&
+      !opts.allowMeteredOverride
+    ) {
+      throw new ProtocolError(
+        "POLICY_BLOCKED",
+        "large transfer deferred on metered network until confirmed or on Wi-Fi",
+      );
+    }
+    this.#handoff = {
+      status: "active",
+      mode: invitation.mode,
+      switchedToCloud: false,
+      manualFallbackAvailable: true,
+    };
+    return this.handoffState;
+  }
+
+  /**
+   * Handles mobile OS app suspension during an active live handoff.
+   * Cancels cleanly and NEVER auto-switches a suspended live share into cloud storage.
+   */
+  handleAppSuspended(): LiveHandoffState {
+    if (this.#handoff.status === "active") {
+      this.#handoff = {
+        status: "cancelled_suspended",
+        mode: this.#handoff.mode,
+        switchedToCloud: false,
+        manualFallbackAvailable: true,
+      };
+    }
+    return this.handoffState;
   }
 
   unlockWithBiometric(verified: boolean): void {

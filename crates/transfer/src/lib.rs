@@ -15,9 +15,12 @@
 //! - [`config`]: Local profile, endpoint resolution, and fail-closed managed policy guards.
 //! - [`folder`]: Isolated legacy v2 trusted-folder adapter (`--folder`, `--relay-dir`, `CTX_SHARE_DIR`).
 
+pub mod async_pickup;
 pub mod codes;
 pub mod config;
 pub mod folder;
+pub mod handoff;
+pub mod live_collab;
 pub mod pake;
 pub mod server;
 pub mod session;

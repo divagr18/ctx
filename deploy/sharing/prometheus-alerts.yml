@@ -1,0 +1,44 @@
+# Prometheus alert rules for ctx-share-server (Phases 6.4 & 13.2)
+groups:
+  - name: ctx-share-server
+    rules:
+      - alert: CtxShareSlotPoolNearExhaustion
+        expr: ctx_share_waiting_slots / 4096 > 0.80
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ctx-share-server public slot pool above 80% capacity"
+          description: "More than 3,276 of 4,096 bounded public slots are occupied."
+
+      - alert: CtxShareCapacityRejections
+        expr: increase(ctx_share_capacity_rejections_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ctx-share-server is rejecting new share allocations (capacity exhausted)"
+
+      - alert: CtxShareHighRelayFallbackRate
+        expr: rate(ctx_share_relayed_sessions_total[15m]) / clamp_min(rate(ctx_share_paired_sessions_total[15m]), 1) > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High relay fallback fraction (>85%) on ctx-share-server"
+
+      - alert: CtxSharePickupStorageNearCap
+        expr: ctx_share_pickup_storage_bytes / ctx_share_pickup_storage_limit_bytes > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Asynchronous pickup ciphertext storage above 85% of cost cap"
+
+      - alert: CtxShareTlsCertExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry - time()) < 86400 * 14
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "TLS certificate for ctx-share-server expires in less than 14 days"

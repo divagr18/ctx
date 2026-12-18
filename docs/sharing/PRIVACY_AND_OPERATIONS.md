@@ -26,6 +26,16 @@ Companion to `SHARING_IMPLEMENTATION_PLAN.md` (Phases 7 and 13) and `spec/decisi
   `Saved` receipt with matching `transfer_id` and `bundle_sha256` committed atomically in the
   receiver's vault. If the connection drops after `Finish` before `Saved`, sender reports
   `UncertainDelivery` rather than false success.
+- **Asynchronous pickup links (`--link`) & browser receiver:** Offline pickup uses a fresh 256-bit
+  client-side AES-256-GCM key kept in the `#k=...` fragment, completely independent of 4-word codes.
+  Server storage holds only encrypted chunks and salted hashes of the download/revoke tokens.
+  Previewing (`PickupStat`) does not consume download limits. Note the browser trust boundary for
+  `tools/link-receiver/`: a compromised web origin serving the HTML/JS could read URL fragments, so
+  use native `ctx receive` for highest assurance.
+- **Live collaboration rooms (`--live`):** Isolated via `LiveShareSpace` with read-only default
+  peers. Revoking a peer rotates the 256-bit room key (`epoch += 1`) and blocks the revoked peer on
+  the relay from pulling or pushing future updates. Copies already exported locally by a peer before
+  revocation remain outside revocation control.
 
 ## 2. Repeatable Privacy Canary Audit
 

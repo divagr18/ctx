@@ -124,18 +124,42 @@ enum Commands {
         target: Option<String>,
     },
 
-    /// Share a frozen snapshot via live internet transfer (4-word code) or trusted folder (3-word code).
+    /// Share a frozen snapshot via live 4-word transfer, offline pickup link, live room, or trusted folder.
     Share {
         /// Optional context alias, ctx:// URI, or UUID (defaults to active context).
         target: Option<String>,
 
-        /// Expiry time in minutes (default: 10).
+        /// Expiry time in minutes (default: 10 for live/folder, 24h for --link).
         #[arg(long, default_value_t = 10)]
         ttl: i64,
 
         /// Use live internet transfer with a temporary 4-word pairing code.
         #[arg(long)]
         internet: bool,
+
+        /// Upload an encrypted asynchronous offline pickup link (`ctxlink://v1/...#k=...&t=...`).
+        #[arg(long)]
+        link: bool,
+
+        /// Open an isolated ongoing live collaboration room (default peer access: read-only).
+        #[arg(long)]
+        live: bool,
+
+        /// Maximum download count for `--link` (default: 1).
+        #[arg(long, default_value_t = 1)]
+        max_downloads: u32,
+
+        /// Revoke an active offline pickup link by its `pickup_id`.
+        #[arg(long)]
+        revoke_link: Option<String>,
+
+        /// Separate owner revocation token paired with `--revoke-link`.
+        #[arg(long)]
+        revoke_token: Option<String>,
+
+        /// Also print a versioned `ctx-qr:v1` handoff payload for desktop/mobile QR pairing.
+        #[arg(long)]
+        qr: bool,
 
         /// Explicit trusted-folder transfer directory (legacy `--relay-dir` alias supported).
         #[arg(long, alias = "relay-dir")]
@@ -1420,14 +1444,25 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
             target,
             ttl,
             internet,
+            link,
+            live,
+            max_downloads,
+            revoke_link,
+            revoke_token,
+            qr,
             folder,
             relay,
             relay_only,
             preview,
         } => {
-            let (capsule_id, revision) =
-                resolve_target_or_active(&vault_dir, &store, target.as_deref())?;
-            let summary = store.get_capsule_summary(&capsule_id)?;
+            let (capsule_id, revision, display) = if revoke_link.is_some() {
+                (String::new(), String::new(), String::new())
+            } else {
+                let (cid, rev) = resolve_target_or_active(&vault_dir, &store, target.as_deref())?;
+                let summary = store.get_capsule_summary(&cid)?;
+                let disp = display_alias(&summary).to_string();
+                (cid, rev, disp)
+            };
             run_share(
                 &vault_dir,
                 &store,
@@ -1435,9 +1470,15 @@ fn run(cli: Cli) -> Result<(), ProtocolError> {
                     target,
                     capsule_id,
                     revision,
-                    display_alias: display_alias(&summary).to_string(),
+                    display_alias: display,
                     ttl,
                     internet,
+                    link,
+                    live,
+                    max_downloads,
+                    revoke_link,
+                    revoke_token,
+                    qr,
                     folder,
                     relay,
                     relay_only,

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src ws: wss:;">
+  <meta name="referrer" content="no-referrer">
+  <title>ctx offline pickup receiver</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0b0b0c; color: #f3f1ee; max-width: 680px; margin: 48px auto; padding: 0 20px; }
+    h1 { color: #ff5b35; font-size: 22px; }
+    input, button { font: inherit; padding: 10px 12px; border-radius: 6px; border: 1px solid #333; background: #141416; color: #f3f1ee; }
+    button { background: #ff5b35; color: #080808; font-weight: 600; border: none; cursor: pointer; }
+    .note { color: #9a9792; font-size: 13px; line-height: 1.5; margin-top: 16px; }
+    pre { background: #141416; padding: 12px; border-radius: 6px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>ctx pickup receiver</h1>
+  <p class="note">
+    Trust boundary: decryption keys stay in the URL fragment and never leave this page.
+    Previewing metadata never consumes the link download limit. For maximum isolation, use the native CLI:
+    <code>ctx receive "ctxlink://..."</code>.
+  </p>
+  <p><input id="relay" style="width:100%" placeholder="Relay URL (wss://share.yourdomain.example)"></p>
+  <p><input id="link" style="width:100%" placeholder="ctxlink://v1/...#k=...&t=..."></p>
+  <p><button id="preview" type="button">Inspect Offer (Non-Consuming)</button></p>
+  <pre id="out">Ready.</pre>
+  <script type="module">
+    import { parsePickupLink, decryptPickupHeader } from './pickup-receiver.mjs';
+    const out = document.getElementById('out');
+    document.getElementById('preview').addEventListener('click', () => {
+      try {
+        const parsed = parsePickupLink(document.getElementById('link').value);
+        const relay = document.getElementById('relay').value.trim();
+        if (!relay) { out.textContent = 'Enter a ws:// or wss:// relay URL.'; return; }
+        const ws = new WebSocket(relay);
+        ws.onopen = () => ws.send(JSON.stringify({ type: 'pickup_stat', pickup_id: parsed.pickupId, download_token: parsed.downloadToken }));
+        ws.onmessage = async (ev) => {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'pickup_metadata') {
+            const hdr = await decryptPickupHeader(parsed.contentKey, parsed.pickupId, msg.header_ciphertext_b64);
+            out.textContent = JSON.stringify({ ...hdr, remainingDownloads: msg.remaining_downloads, expiresInSecs: msg.expires_in_secs }, null, 2);
+          } else {
+            out.textContent = JSON.stringify(msg, null, 2);
+          }
+          ws.close();
+        };
+      } catch (err) {
+        out.textContent = String(err);
+      }
+    });
+  </script>
+</body>
+</html>

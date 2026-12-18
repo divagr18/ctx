@@ -316,7 +316,9 @@ pub fn map_server_error(code: crate::wire::ServerErrorCode, message: &str) -> Pr
             ErrorCode::LimitExceeded
         }
         ServerErrorCode::SlotNotFound => ErrorCode::NotFound,
-        ServerErrorCode::SlotAlreadyPaired => ErrorCode::Forbidden,
+        ServerErrorCode::SlotAlreadyPaired | ServerErrorCode::Revoked => ErrorCode::Forbidden,
+        ServerErrorCode::Unauthorized => ErrorCode::Unauthorized,
+        ServerErrorCode::EpochMismatch => ErrorCode::RevisionConflict,
         ServerErrorCode::Expired => ErrorCode::Timeout,
         ServerErrorCode::InvalidMessage | ServerErrorCode::AppMismatch => ErrorCode::InvalidRequest,
         ServerErrorCode::InternalError => ErrorCode::InternalError,

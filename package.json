@@ -7,9 +7,10 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "test:ts": "node --test sdk/ts/src/protocol.test.ts apps/browser-ext/shared/capture-core.test.ts apps/mobile-companion/mobile-client.test.ts tools/export-reader/read-ctxpack.test.mjs",
+    "test:ts": "node --test sdk/ts/src/protocol.test.ts apps/browser-ext/shared/capture-core.test.ts apps/mobile-companion/mobile-client.test.ts tools/export-reader/read-ctxpack.test.mjs tools/link-receiver/pickup-receiver.test.mjs",
+    "beta-matrix": "node tests/sharing/beta-matrix-harness.mjs",
     "conformance": "node tests/conformance/run-conformance.mjs",
     "sbom": "node packaging/release-verify.mjs",
-    "verify:all": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && npm run test:ts && npm run conformance && npm run sbom"
+    "verify:all": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked && npm run test:ts && npm run conformance && npm run sbom"
   }
 }
