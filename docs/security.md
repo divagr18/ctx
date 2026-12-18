@@ -45,10 +45,16 @@ the code and automated tests that enforce it.
 
 ## Verifying downloads
 
-Release archives ship with `.sha256` checksums and `SHA256SUMS`. Once public releases are enabled,
-`install.ps1` and `install.sh` also verify Sigstore build provenance via `gh attestation verify`
-against `.github/workflows/release.yml`. Local builds can regenerate inventory checksums at any
-time with:
+Both installers compare the downloaded archive’s SHA-256 digest with the release manifest.
+The [release page](https://github.com/divagr18/ctx/releases/latest) also provides individual
+`.sha256` files and `SHA256SUMS`. To verify the build provenance separately, download the
+archive and run the GitHub CLI with its filename. For example, on Windows x64 run
+
+```powershell
+gh attestation verify ctx-x86_64-pc-windows-msvc.zip --repo divagr18/ctx --signer-workflow divagr18/ctx/.github/workflows/release.yml
+```
+
+To regenerate the inventory and checksums for a local build, run
 
 ```powershell
 node packaging/release-verify.mjs

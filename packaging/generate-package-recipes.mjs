@@ -52,7 +52,7 @@ function render(tmplPath, destPath) {
 }
 
 render(join(ROOT, 'packaging', 'homebrew', 'ctx.rb.tmpl'), join(outDir, 'homebrew', 'ctx.rb'));
-render(
-  join(ROOT, 'packaging', 'winget', 'divagr18.ctx.yaml.tmpl'),
-  join(outDir, 'winget', 'divagr18.ctx.yaml'),
-);
+for (const suffix of ['', '.installer', '.locale.en-US']) {
+  const name = `divagr18.ctx${suffix}.yaml`;
+  render(join(ROOT, 'packaging', 'winget', name + '.tmpl'), join(outDir, 'winget', name));
+}

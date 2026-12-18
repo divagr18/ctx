@@ -102,7 +102,7 @@ jobs:
             tar -C dist -czf "dist/$oper.tar.gz" "$oper"
             (cd dist && sha256sum "$cust.tar.gz" > "$cust.tar.gz.sha256" && sha256sum "$oper.tar.gz" > "$oper.tar.gz.sha256")
           fi
-          node packaging/release-verify.mjs --target "${{ matrix.target }}" --out "dist/sbom-${{ matrix.target }}.json" || true
+          node packaging/release-verify.mjs --target "${{ matrix.target }}" --out "dist/sbom-${{ matrix.target }}.json"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

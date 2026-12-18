@@ -141,7 +141,15 @@ try {
       { stdio: 'pipe' },
     );
     assert.ok(existsSync(join(recipesDir, 'homebrew', 'ctx.rb')));
-    assert.ok(existsSync(join(recipesDir, 'winget', 'divagr18.ctx.yaml')));
+    const manifests = { '': 'version', '.installer': 'installer', '.locale.en-US': 'defaultLocale' };
+    for (const [suffix, type] of Object.entries(manifests)) {
+      const yaml = readFileSync(join(recipesDir, 'winget', `divagr18.ctx${suffix}.yaml`), 'utf8');
+      assert.ok(yaml.includes(`ManifestType: ${type}`));
+      if (type === 'installer') {
+        assert.match(yaml, /Architecture: x64/);
+        assert.match(yaml, /Architecture: arm64/);
+      }
+    }
   });
 
   // 2. Clean-machine install into path with spaces & non-ASCII characters (without touching real User PATH).

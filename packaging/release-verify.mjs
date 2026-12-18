@@ -35,20 +35,40 @@ function main() {
   const lockPath = join(ROOT, "Cargo.lock");
   const packages = parseCargoLockPackages(readFileSync(lockPath, "utf8"));
 
-  const ext = process.platform === "win32" ? ".exe" : "";
+  const arg = (name, fallback) => {
+    const i = process.argv.indexOf(name);
+    if (i === -1) return fallback;
+    if (!process.argv[i + 1] || process.argv[i + 1].startsWith("--")) throw new Error("Missing " + name);
+    return process.argv[i + 1];
+  };
+  const target = arg("--target", "");
+  const dist = resolve(arg("--dist", "dist"));
+  const windows = target ? target.endsWith("-windows-msvc") : process.platform === "win32";
+  const ext = windows ? ".exe" : "";
   const profileDir = existsSync(join(ROOT, "target", "release"))
     ? join(ROOT, "target", "release")
     : join(ROOT, "target", "debug");
 
-  const binaries = ["ctx", "ctx-daemon", "ctx-mcp", "ctx-native-host", "ctx-conformance-rs"]
-    .map((b) => join(profileDir, `${b}${ext}`))
-    .filter((p) => existsSync(p))
-    .map((p) => ({
-      file: p.slice(ROOT.length + 1).replaceAll("\\", "/"),
-      sha256: sha256File(p),
-    }));
+  const binaries = [];
+  if (target) {
+    const names = ["ctx", "ctx-mcp", "ctx-native-host"];
+    if (windows) names.push("ctx-daemon");
+    const files = names.map(name => `ctx-${target}/${name}${ext}`);
+    files.push(`ctx-share-server-${target}/ctx-share-server${ext}`);
+    for (const file of files) {
+      binaries.push({ file, sha256: sha256File(join(dist, file)) });
+    }
+  } else {
+    for (const name of ["ctx", "ctx-daemon", "ctx-mcp", "ctx-native-host", "ctx-conformance-rs"]) {
+      const path = join(profileDir, name + ext);
+      if (existsSync(path)) {
+        binaries.push({ file: path.slice(ROOT.length + 1).replaceAll("\\", "/"), sha256: sha256File(path) });
+      }
+    }
+  }
 
   const report = {
+    ...(target ? { target, dependencyScope: "workspace Cargo.lock" } : {}),
     generatedAt: new Date().toISOString(),
     protocolVersion: "1.0",
     dependencyCount: packages.length,
@@ -56,7 +76,7 @@ function main() {
     packages,
   };
 
-  const outPath = join(ROOT, "packaging", "sbom-and-checksums.json");
+  const outPath = arg("--out", join(ROOT, "packaging", "sbom-and-checksums.json"));
   writeFileSync(outPath, JSON.stringify(report, null, 2) + "\n");
   console.log(`Generated SBOM (${packages.length} packages, ${binaries.length} binaries) -> ${outPath}`);
 }

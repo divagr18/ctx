@@ -218,21 +218,33 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/div
 ```
 
 ```sh
-# Linux (release installer)
+# macOS or Linux (release installer)
 curl -LsSf https://raw.githubusercontent.com/divagr18/ctx/main/install.sh | sh
 ```
 
-Or build and install straight from source (Rust 1.87+):
+The installers verify the archive’s SHA-256 checksum. Set `CTX_INSTALL_DIR` to choose a
+location. To pin a release, pass `-Version 0.1.0` to the downloaded PowerShell script or
+`--version 0.1.0` to the shell script. You can also
+[verify the build provenance](docs/security.md#verifying-downloads).
+
+### Package managers
+
+| Channel | Install |
+| --- | --- |
+| [Homebrew](https://github.com/divagr18/homebrew-tap) | `brew install divagr18/tap/ctx` |
+| [npm](https://www.npmjs.com/package/@divagr18/ctx) | `npm install -g @divagr18/ctx` |
+
+WinGet is [under review](https://github.com/microsoft/winget-pkgs/pull/510295).
+On Windows you can use the PowerShell installer above.
+
+### Build from source
+
+With Rust 1.87 or newer, run the following from the repository root on Windows.
 
 ```powershell
-# Windows local build + per-user PATH install
 cargo build --workspace --release
 powershell -ExecutionPolicy Bypass -File packaging\install-windows.ps1
 ```
-
-The release scripts verify the download's SHA-256 checksum (and its
-[build provenance](docs/security.md#verifying-downloads) when the GitHub CLI is installed). Set
-`CTX_VERSION` to pin a version or `CTX_INSTALL_DIR` to choose where it goes.
 
 ## Four surfaces, one mental model
 

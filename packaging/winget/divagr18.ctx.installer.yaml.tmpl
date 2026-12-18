@@ -1,0 +1,21 @@
+PackageIdentifier: divagr18.ctx
+PackageVersion: {{VERSION}}
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: ctx-x86_64-pc-windows-msvc\ctx.exe
+        PortableCommandAlias: ctx
+    InstallerUrl: {{WIN_X64_URL}}
+    InstallerSha256: {{WIN_X64_SHA256}}
+  - Architecture: arm64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: ctx-aarch64-pc-windows-msvc\ctx.exe
+        PortableCommandAlias: ctx
+    InstallerUrl: {{WIN_ARM64_URL}}
+    InstallerSha256: {{WIN_ARM64_SHA256}}
+ManifestType: installer
+ManifestVersion: 1.6.0
